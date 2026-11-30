@@ -21,6 +21,7 @@ builder.Services.AddSingleton<AssetManagementService>();
 builder.Services.AddSingleton<EnterpriseSecurityService>();
 builder.Services.AddSingleton<AgentSettingsService>();
 builder.Services.AddSingleton<GeoLocationService>();
+builder.Services.AddSingleton<EmployeeActivityService>();
 
 builder.Services.AddSignalR(options =>
 {
@@ -296,6 +297,21 @@ app.MapPost("/api/agent-settings/uninstall-password", (HttpContext ctx, string? 
     var (user, scope) = ResolveScope(ctx, auth, customerToken);
     if (user is null) return Results.Unauthorized();
     return Results.Ok(settings.SetUninstallPassword(scope, body.Password));
+});
+
+// --- Employee Activity (Bugün, Kişiler, Trendler, Uygulamalar) ---
+app.MapGet("/api/employee-activity/overview", (HttpContext ctx, string? customerToken, int? days, string? department, AuthService auth, EmployeeActivityService activity) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(activity.GetOverview(scope, days ?? 7, department));
+});
+
+app.MapPut("/api/employee-activity/app-rule", (HttpContext ctx, string? customerToken, AppRuleUpsertDto body, AuthService auth, EmployeeActivityService activity) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(activity.UpsertAppRule(scope, body));
 });
 
 app.MapPost("/api/devices/{deviceId}/refresh", async (
