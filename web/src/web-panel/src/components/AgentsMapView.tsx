@@ -76,15 +76,9 @@ export function AgentsMapView({
         zoomControl: true
       });
 
-      const url =
-        mapTheme === "light"
-          ? "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-          : "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
-
       tileLayerRef.current = leaflet
-        .tileLayer(url, {
-          attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
-          subdomains: "abcd",
+        .tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          attribution: "&copy; OpenStreetMap contributors",
           maxZoom: 19
         })
         .addTo(mapInstance);
@@ -104,30 +98,17 @@ export function AgentsMapView({
         markerLayerRef.current = null;
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Switch tile layer theme without destroying map
+  // Apply light/dark theme purely via CSS filter on OSM tiles (100% free OSM, zero API key)
   useEffect(() => {
-    const updateTiles = async () => {
-      if (!mapRef.current) return;
-      const leaflet = (await import("leaflet")).default;
-      if (tileLayerRef.current) {
-        mapRef.current.removeLayer(tileLayerRef.current);
-      }
-      const url =
-        mapTheme === "light"
-          ? "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-          : "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
-      tileLayerRef.current = leaflet
-        .tileLayer(url, {
-          attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
-          subdomains: "abcd",
-          maxZoom: 19
-        })
-        .addTo(mapRef.current);
-    };
-    updateTiles();
+    const pane = mapContainerRef.current?.querySelector(".leaflet-tile-pane") as HTMLElement | null;
+    if (pane) {
+      pane.style.filter =
+        mapTheme === "dark"
+          ? "invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%)"
+          : "none";
+    }
   }, [mapTheme]);
 
   // Render markers
@@ -140,10 +121,22 @@ export function AgentsMapView({
 
       markerLayerRef.current.clearLayers();
       const bounds: [number, number][] = [];
+      const coordCounts = new Map<string, number>();
 
-      locatedDevices.forEach((d) => {
+      // Draw offline first, online on top, and offset overlapping markers slightly so all are clickable
+      const ordered = [...locatedDevices].sort((a, b) => Number(a.isOnline) - Number(b.isOnline));
+
+      ordered.forEach((d) => {
         const loc = d.location!;
-        const coords: [number, number] = [loc.latitude, loc.longitude];
+        const key = `${loc.latitude.toFixed(4)},${loc.longitude.toFixed(4)}`;
+        const dupIdx = coordCounts.get(key) ?? 0;
+        coordCounts.set(key, dupIdx + 1);
+        const angle = dupIdx * 2.1;
+        const radiusOffset = dupIdx === 0 ? 0 : 0.004 * Math.ceil(dupIdx / 2);
+        const coords: [number, number] = [
+          loc.latitude + Math.sin(angle) * radiusOffset,
+          loc.longitude + Math.cos(angle) * radiusOffset
+        ];
         bounds.push(coords);
 
         const isCrit = d.cpuUsagePercent >= 85 || d.ramUsagePercent >= 85 || d.diskUsagePercent >= 85;
