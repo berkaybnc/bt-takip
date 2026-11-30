@@ -70,19 +70,29 @@ jobs:
         if: runner.os == 'Linux'
         run: tar -czf "${{ matrix.archive }}" -C "dist/${{ matrix.upload_id }}" .
 
-      - name: Auto-Upload Package to Coolify Server
+      - name: Auto-Upload Package to Coolify Server (2MB chunks)
         if: ${{ secrets.DEPLOY_UPLOAD_KEY != '' }}
         shell: bash
         env:
           UPLOAD_KEY: ${{ secrets.DEPLOY_UPLOAD_KEY }}
           PANEL_URL: ${{ secrets.PANEL_URL || 'https://envanter.medicom.net.tr' }}
+          ARCHIVE_FILE: ${{ matrix.archive }}
+          UPLOAD_ID: ${{ matrix.upload_id }}
         run: |
-          curl --fail -sS -X POST \
-            -H "X-Deploy-Key: ${UPLOAD_KEY}" \
-            -H "Content-Type: application/octet-stream" \
-            --data-binary "@${{ matrix.archive }}" \
-            "${PANEL_URL}/api/downloads/upload/${{ matrix.upload_id }}"
-          echo ""
+          mkdir -p chunks
+          split -b 2m -d -a 4 "$ARCHIVE_FILE" chunks/part_
+          FILES=(chunks/part_*)
+          TOTAL=${#FILES[@]}
+          IDX=0
+          for F in "${FILES[@]}"; do
+            curl --fail -sS -X POST \
+              -H "X-Deploy-Key: ${UPLOAD_KEY}" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@${F}" \
+              "${PANEL_URL}/api/downloads/upload/${UPLOAD_ID}?chunkIndex=${IDX}&totalChunks=${TOTAL}"
+            echo ""
+            IDX=$((IDX + 1))
+          done
 
       - uses: actions/upload-artifact@v4
         with:

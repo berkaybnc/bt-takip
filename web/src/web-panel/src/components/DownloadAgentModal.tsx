@@ -49,19 +49,34 @@ export function DownloadAgentModal({
   const handleUpload = async (platformId: string, file: File | undefined) => {
     if (!file) return;
     setUploadingId(platformId);
-    setUploadMsg(`${file.name} yükleniyor...`);
+    const chunkSize = 2 * 1024 * 1024; // 2 MB chunks (safe through Next.js & Cloudflare)
+    const totalChunks = Math.max(1, Math.ceil(file.size / chunkSize));
+
     try {
-      const res = await authFetch(`${apiBase}/api/downloads/upload/${platformId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: file
-      });
-      if (res.ok) {
-        setUploadMsg(`✓ ${file.name} başarıyla sunucuya yüklendi.`);
-        loadManifest();
-      } else {
-        setUploadMsg(`Yükleme başarısız (HTTP ${res.status}).`);
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * chunkSize;
+        const end = Math.min(file.size, start + chunkSize);
+        const blob = file.slice(start, end);
+        const pct = Math.round(((i + 1) / totalChunks) * 100);
+        setUploadMsg(`${file.name} yükleniyor... %${pct} (${i + 1}/${totalChunks})`);
+
+        const res = await authFetch(
+          `${apiBase}/api/downloads/upload/${platformId}?chunkIndex=${i}&totalChunks=${totalChunks}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: blob
+          }
+        );
+
+        if (!res.ok) {
+          setUploadMsg(`Yükleme başarısız oldu (Parça ${i + 1}/${totalChunks}, HTTP ${res.status}).`);
+          return;
+        }
       }
+
+      setUploadMsg(`✓ ${file.name} başarıyla sunucuya yüklendi.`);
+      loadManifest();
     } catch {
       setUploadMsg("Yükleme sırasında bağlantı hatası oluştu.");
     } finally {

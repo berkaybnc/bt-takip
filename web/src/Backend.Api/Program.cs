@@ -473,11 +473,35 @@ app.MapPost("/api/downloads/upload/{platform}", async (string platform, HttpCont
     if (fileName is null) return Results.BadRequest(new { error = "Geçersiz platform." });
 
     var fullPath = Path.Combine(releasesDir, fileName);
-    await using var fs = File.Create(fullPath);
-    await ctx.Request.Body.CopyToAsync(fs);
-    await fs.FlushAsync();
+    var chunkIndexStr = ctx.Request.Query["chunkIndex"].FirstOrDefault();
+    var totalChunksStr = ctx.Request.Query["totalChunks"].FirstOrDefault();
 
-    return Results.Ok(new { uploaded = true, fileName, sizeBytes = new FileInfo(fullPath).Length });
+    if (int.TryParse(chunkIndexStr, out var chunkIndex) && int.TryParse(totalChunksStr, out var totalChunks) && totalChunks > 0)
+    {
+        var partPath = $"{fullPath}.part";
+        var mode = chunkIndex == 0 ? FileMode.Create : FileMode.Append;
+        await using (var fs = new FileStream(partPath, mode, FileAccess.Write, FileShare.None))
+        {
+            await ctx.Request.Body.CopyToAsync(fs);
+            await fs.FlushAsync();
+        }
+
+        if (chunkIndex + 1 >= totalChunks)
+        {
+            File.Move(partPath, fullPath, overwrite: true);
+            return Results.Ok(new { uploaded = true, completed = true, fileName, sizeBytes = new FileInfo(fullPath).Length });
+        }
+
+        return Results.Ok(new { uploaded = true, completed = false, chunkIndex, totalChunks });
+    }
+
+    await using (var fs = File.Create(fullPath))
+    {
+        await ctx.Request.Body.CopyToAsync(fs);
+        await fs.FlushAsync();
+    }
+
+    return Results.Ok(new { uploaded = true, completed = true, fileName, sizeBytes = new FileInfo(fullPath).Length });
 });
 
 app.MapGet("/api/downloads/config", (string? token, HttpContext ctx) =>
