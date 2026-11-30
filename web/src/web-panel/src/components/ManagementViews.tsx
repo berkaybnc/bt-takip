@@ -158,6 +158,7 @@ export function TicketsView({
 }) {
   const [mode, setMode] = useState<"board" | "list">("board");
   const [showForm, setShowForm] = useState(false);
+  const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
   const [title, setTitle] = useState("");
   const [hostname, setHostname] = useState("");
   const [priority, setPriority] = useState("Orta");
@@ -183,6 +184,9 @@ export function TicketsView({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status })
     });
+    if (selectedTicket?.id === id) {
+      setSelectedTicket({ ...selectedTicket, status });
+    }
     onReload();
   };
 
@@ -212,11 +216,38 @@ export function TicketsView({
               <option value="Kritik">Kritik</option>
             </select>
           </div>
-          <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Açıklama..." className="input-dark" rows={2} />
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Sorunun detaylı açıklaması..." className="input-dark" rows={3} />
           <div>
             <button type="submit" className="btn-accent">Talebi Oluştur</button>
           </div>
         </form>
+      )}
+
+      {/* Selected Ticket Full Detail Drawer */}
+      {selectedTicket && (
+        <div className="card" style={{ padding: 18, marginBottom: 16, borderColor: "#e87a1e" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10 }}>
+            <div>
+              <div style={{ fontSize: 12, color: "#f97316", fontWeight: 600 }}>
+                Talep #{selectedTicket.id} • {selectedTicket.priority} • {selectedTicket.hostname}
+              </div>
+              <h3 style={{ margin: "4px 0 0", fontSize: 17, color: "#fafafa" }}>{selectedTicket.title}</h3>
+            </div>
+            <button onClick={() => setSelectedTicket(null)} className="btn-dark">✕ Kapat</button>
+          </div>
+          <div style={{ background: "#141417", border: "1px solid #27272a", borderRadius: 8, padding: 14, fontSize: 13, color: "#e4e4e7", whiteSpace: "pre-wrap", marginBottom: 12 }}>
+            {selectedTicket.description?.trim() ? selectedTicket.description : "Açıklama girilmemiş."}
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: "#71717a" }}>
+            <span>Oluşturulma: {new Date(selectedTicket.createdAtUtc).toLocaleString("tr-TR")}</span>
+            <select value={selectedTicket.status} onChange={(e) => updateStatus(selectedTicket.id, e.target.value)} className="input-dark" style={{ padding: "5px 10px" }}>
+              <option value="Yeni">Yeni</option>
+              <option value="Devam Ediyor">Devam Ediyor</option>
+              <option value="Çözüldü">Çözüldü</option>
+              <option value="Kapandı">Kapandı</option>
+            </select>
+          </div>
+        </div>
       )}
 
       {mode === "board" ? (
@@ -229,9 +260,19 @@ export function TicketsView({
               {tickets
                 .filter((t) => t.status === col)
                 .map((t) => (
-                  <div key={t.id} className="card" style={{ padding: 10, marginBottom: 8, fontSize: 12 }}>
-                    <div style={{ fontWeight: 600, marginBottom: 4 }}>#{t.id} — {t.title}</div>
+                  <div key={t.id} className="card" style={{ padding: 11, marginBottom: 8, fontSize: 12 }}>
+                    <div
+                      onClick={() => setSelectedTicket(t)}
+                      style={{ fontWeight: 600, marginBottom: 4, color: "#fafafa", cursor: "pointer", textDecoration: "underline" }}
+                    >
+                      #{t.id} — {t.title}
+                    </div>
                     <div style={{ color: "#71717a", marginBottom: 6 }}>{t.hostname} • {t.priority}</div>
+                    {t.description?.trim() && (
+                      <div style={{ color: "#d4d4d8", fontSize: 11.5, background: "#141417", padding: "6px 8px", borderRadius: 6, marginBottom: 8, whiteSpace: "pre-wrap" }}>
+                        {t.description}
+                      </div>
+                    )}
                     <select value={t.status} onChange={(e) => updateStatus(t.id, e.target.value)} className="input-dark" style={{ width: "100%", padding: "4px 6px", fontSize: 11 }}>
                       <option value="Yeni">Yeni</option>
                       <option value="Devam Ediyor">Devam Ediyor</option>
@@ -250,6 +291,7 @@ export function TicketsView({
               <tr style={{ textAlign: "left", borderBottom: "1px solid #2a2a2e", color: "#71717a" }}>
                 <th style={{ padding: 10 }}>ID</th>
                 <th style={{ padding: 10 }}>Başlık</th>
+                <th style={{ padding: 10 }}>Açıklama</th>
                 <th style={{ padding: 10 }}>Cihaz</th>
                 <th style={{ padding: 10 }}>Öncelik</th>
                 <th style={{ padding: 10 }}>Durum</th>
@@ -259,7 +301,12 @@ export function TicketsView({
               {tickets.map((t) => (
                 <tr key={t.id} style={{ borderBottom: "1px solid #242429" }}>
                   <td style={{ padding: 10, fontFamily: "monospace" }}>#{t.id}</td>
-                  <td style={{ padding: 10, fontWeight: 600 }}>{t.title}</td>
+                  <td style={{ padding: 10, fontWeight: 600 }}>
+                    <button onClick={() => setSelectedTicket(t)} style={{ background: "none", border: "none", color: "#fafafa", fontWeight: 600, cursor: "pointer", padding: 0, textDecoration: "underline" }}>
+                      {t.title}
+                    </button>
+                  </td>
+                  <td style={{ padding: 10, color: "#d4d4d8", maxWidth: 340, whiteSpace: "pre-wrap" }}>{t.description || "-"}</td>
                   <td style={{ padding: 10 }}>{t.hostname}</td>
                   <td style={{ padding: 10 }}>{t.priority}</td>
                   <td style={{ padding: 10 }}>

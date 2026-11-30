@@ -24,11 +24,23 @@ public sealed record ActivityPointDto(DateTime TimestampUtc, int OnlineCount, in
 
 public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService tenants)
 {
+    private const string TicketsFileName = "tickets.json";
     private readonly ConcurrentDictionary<string, DeviceRecord> _devices = new();
     private readonly ConcurrentDictionary<string, string> _connectionToDevice = new();
-    private readonly ConcurrentDictionary<string, TicketDto> _tickets = new();
+    private readonly ConcurrentDictionary<string, TicketDto> _tickets = LoadPersistedTickets();
     private readonly ConcurrentQueue<ActivityPointDto> _activityHistory = new();
     private DateTime _lastActivitySampleUtc = DateTime.MinValue;
+
+    private static ConcurrentDictionary<string, TicketDto> LoadPersistedTickets()
+    {
+        var dict = new ConcurrentDictionary<string, TicketDto>();
+        var saved = PersistentStoreHelper.Load<List<TicketDto>>(TicketsFileName);
+        if (saved is not null)
+        {
+            foreach (var t in saved) dict[t.Id] = t;
+        }
+        return dict;
+    }
 
     private void RecordActivitySample()
     {
@@ -234,6 +246,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
     public TicketDto AddTicket(TicketDto ticket)
     {
         _tickets[ticket.Id] = ticket;
+        PersistentStoreHelper.Save(TicketsFileName, _tickets.Values.ToList());
         return ticket;
     }
 
@@ -242,6 +255,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         if (!_tickets.TryGetValue(id, out var existing)) return null;
         var updated = existing with { Status = status };
         _tickets[id] = updated;
+        PersistentStoreHelper.Save(TicketsFileName, _tickets.Values.ToList());
         return updated;
     }
 
