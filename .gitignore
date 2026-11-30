@@ -1,0 +1,19 @@
+# .NET
+**/bin/
+**/obj/
+*.user
+*.suo
+*.cache
+
+# Node / Next.js
+**/node_modules/
+**/.next/
+**/out/
+
+# Releases & local env
+dist/
+releases/*
+!releases/.gitkeep
+.env
+.env.local
+.DS_Store
