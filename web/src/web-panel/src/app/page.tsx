@@ -509,19 +509,21 @@ export default function ControlPanelPage() {
             </div>
           )}
 
-          {activeView === "tickets" && <TicketsView apiBase={API_BASE} tickets={tickets} onReload={loadAll} />}
+          {(activeView === "tickets" || activeView === "tickets-create" || activeView === "tickets-history" || activeView === "ticket-contacts") && (
+            <TicketsView apiBase={API_BASE} tickets={tickets} onReload={loadAll} />
+          )}
 
-          {(activeView === "alarms" || activeView === "alarm-rules") && (
+          {(activeView === "alarms" || activeView === "alarms-list" || activeView === "alarms-create" || activeView === "alarm-rules" || activeView === "notifications") && (
             <AlarmsView
               apiBase={API_BASE}
               alerts={alerts}
               rules={alertRules}
-              initialTab={activeView === "alarm-rules" ? "rules" : "list"}
+              initialTab={activeView === "alarm-rules" || activeView === "alarms-create" ? "rules" : "list"}
               onReload={loadAll}
             />
           )}
 
-          {(activeView === "security" || activeView === "compliance" || activeView === "cvss" || activeView === "ransomware") && (
+          {(activeView === "security" || activeView === "compliance" || activeView === "cvss" || activeView === "cvss-preferences" || activeView === "ransomware") && (
             <SecurityComplianceView
               apiBase={API_BASE}
               devices={devices}
@@ -533,20 +535,30 @@ export default function ControlPanelPage() {
           {activeView === "trash" && <InventoryView apiBase={API_BASE} assets={deletedAssets} isTrash={true} onReload={loadAll} />}
           {activeView === "vault" && <VaultView apiBase={API_BASE} items={vaultItems} onReload={loadAll} />}
 
-          {(activeView === "organizations" || activeView === "licenses" || activeView === "warranties" || activeView === "reports") && (
+          {(activeView === "users" || activeView === "departments" || activeView === "role-management" || activeView === "licenses" || activeView === "warranties" || activeView === "reports" || activeView === "my-license" || activeView === "purchase") && (
             <OrganizationsAndLicensesView apiBase={API_BASE} isSuperAdmin={isSuperAdmin} orgs={orgs} warranties={warranties} licenses={licenses} onReload={loadAll} />
           )}
 
-          {(activeView === "desk" || activeView === "network-devices" || activeView === "deployment" || activeView === "updates") && (
+          {activeView === "agent-installer" && (
+            <div className="card" style={{ padding: 20 }}>
+              <h2 style={{ margin: "0 0 10px", fontSize: 18 }}>Ajan Yükleyici</h2>
+              <p style={{ color: "#a1a1aa", fontSize: 13, marginBottom: 14 }}>
+                Windows, macOS ve Linux için masaüstü uygulaması ve önceden yapılandırılmış <code>agent-config.json</code> dosyasını indirebilirsiniz.
+              </p>
+              <button onClick={() => setShowDownloadModal(true)} className="btn-accent">⬇ Ajan İndirme Penceresini Aç</button>
+            </div>
+          )}
+
+          {(activeView === "desk" || activeView === "desk-recordings" || activeView === "employee-activity" || activeView === "agents-map" || activeView === "agent-settings" || activeView === "network-devices" || activeView === "network-credentials" || activeView === "network-profiles" || activeView === "network-blocking" || activeView === "packages" || activeView === "package-deployments" || activeView === "maintenance-windows" || activeView === "smart-groups" || activeView === "package-bundles" || activeView === "deployment-report" || activeView === "audit-logs" || activeView === "sessions" || activeView === "updates" || activeView === "update-operations" || activeView === "help-center" || activeView === "release-notes" || activeView === "tools") && (
             <div className="card" style={{ padding: 20 }}>
               <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>
                 {activeView === "desk" ? `Desk Cihazlar & Aktif Oturumlar (${sessions.length})` :
-                 activeView === "updates" ? "Güncelleme Uyumluluğu" :
-                 activeView === "deployment" ? "Yazılım Dağıtımı" : "Ağ Cihazları"}
+                 activeView === "updates" || activeView === "update-operations" ? "Güncelleme Uyumluluğu" :
+                 activeView === "packages" || activeView === "package-deployments" ? "Yazılım Dağıtımı" :
+                 activeView === "audit-logs" || activeView === "sessions" ? "Sistem & Loglar" :
+                 activeView === "release-notes" ? "Sürüm Notları (v1.1.0)" :
+                 activeView === "help-center" ? "Yardım Merkezi" : "Cihaz & Modül Yönetimi"}
               </h2>
-              <p style={{ color: "#a1a1aa", fontSize: 13, marginBottom: 14 }}>
-                Bağlı ajanların detaylarını ve işlemlerini görmek için aşağıdan bir cihaz seçebilirsiniz.
-              </p>
               <AgentsListView devices={devices} searchText={searchText} onSelectAgent={openAgentDetail} onRemoteConnect={triggerRemoteConnect} onRefreshInventory={triggerInventoryRefresh} />
             </div>
           )}

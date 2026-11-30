@@ -5,26 +5,56 @@ import React, { useState } from "react";
 export type NavView =
   | "dashboard"
   | "performance"
+  | "employee-activity"
   | "agents"
   | "agent-detail"
+  | "agent-installer"
+  | "agents-map"
+  | "agent-settings"
   | "alarms"
+  | "alarms-create"
+  | "alarms-list"
   | "alarm-rules"
   | "tickets"
+  | "tickets-create"
+  | "tickets-history"
+  | "ticket-contacts"
   | "security"
+  | "ransomware"
   | "compliance"
   | "cvss"
-  | "ransomware"
+  | "cvss-preferences"
   | "network-devices"
-  | "deployment"
+  | "network-credentials"
+  | "network-profiles"
+  | "network-blocking"
+  | "packages"
+  | "package-deployments"
+  | "maintenance-windows"
+  | "smart-groups"
+  | "package-bundles"
+  | "deployment-report"
+  | "notifications"
   | "desk"
+  | "desk-recordings"
   | "inventory"
   | "licenses"
   | "warranties"
   | "vault"
-  | "organizations"
+  | "users"
+  | "departments"
+  | "role-management"
   | "reports"
+  | "my-license"
+  | "purchase"
   | "trash"
-  | "updates";
+  | "audit-logs"
+  | "sessions"
+  | "updates"
+  | "update-operations"
+  | "help-center"
+  | "release-notes"
+  | "tools";
 
 interface SubItem {
   id: NavView;
@@ -44,18 +74,24 @@ const SECTIONS: { title: string; items: NavNode[] }[] = [
     items: [
       { id: "dashboard", label: "Kontrol Paneli", icon: "⊞" },
       { id: "performance", label: "Performans", icon: "〰" },
+      { id: "employee-activity", label: "Personel Aktiviteleri", icon: "📊" },
       {
         label: "Ajanlar",
         icon: "🖥",
         children: [
-          { id: "agents", label: "Ajan Listesi" }
+          { id: "agents", label: "Ajan Listesi" },
+          { id: "agent-installer", label: "Ajan Yükleyici" },
+          { id: "agents-map", label: "Ajan Haritası" },
+          { id: "agent-settings", label: "Ajan Ayarları" }
         ]
       },
       {
         label: "Alarmlar",
         icon: "🔔",
         children: [
-          { id: "alarms", label: "Alarm Paneli & Liste" },
+          { id: "alarms", label: "Alarm Paneli" },
+          { id: "alarms-create", label: "Yeni Alarm" },
+          { id: "alarms-list", label: "Alarm Listesi" },
           { id: "alarm-rules", label: "Alarm Kuralları" }
         ]
       },
@@ -63,7 +99,10 @@ const SECTIONS: { title: string; items: NavNode[] }[] = [
         label: "Destek Talepleri",
         icon: "🎫",
         children: [
-          { id: "tickets", label: "Talep Listesi & Pano" }
+          { id: "tickets", label: "Talep Listesi" },
+          { id: "tickets-create", label: "Yeni Talep" },
+          { id: "tickets-history", label: "Talep Geçmişi" },
+          { id: "ticket-contacts", label: "Talep Sahipleri" }
         ]
       },
       {
@@ -71,14 +110,43 @@ const SECTIONS: { title: string; items: NavNode[] }[] = [
         icon: "🛡",
         children: [
           { id: "security", label: "Güvenlik Paneli" },
+          { id: "ransomware", label: "Fidye Yazılım Uyarıları" },
           { id: "compliance", label: "Uyumluluk" },
           { id: "cvss", label: "CVSS Güvenlik Açıkları" },
-          { id: "ransomware", label: "Fidye Yazılım Uyarıları" }
+          { id: "cvss-preferences", label: "CVSS Tercihlerim" }
         ]
       },
-      { id: "network-devices", label: "Ağ Cihazları", icon: "🌐" },
-      { id: "deployment", label: "Yazılım Dağıtımı", icon: "📦" },
-      { id: "desk", label: "Desk Cihazlar", icon: "📡" }
+      {
+        label: "Ağ Cihazları",
+        icon: "🌐",
+        children: [
+          { id: "network-devices", label: "Cihaz Listesi" },
+          { id: "network-credentials", label: "SNMP Kimlik Bilgileri" },
+          { id: "network-profiles", label: "SNMP Profilleri" },
+          { id: "network-blocking", label: "Ağ Engelleme" }
+        ]
+      },
+      {
+        label: "Yazılım Dağıtımı",
+        icon: "📦",
+        children: [
+          { id: "packages", label: "Katalog" },
+          { id: "package-deployments", label: "Dağıtımlar" },
+          { id: "maintenance-windows", label: "Bakım Pencereleri" },
+          { id: "smart-groups", label: "Akıllı Gruplar" },
+          { id: "package-bundles", label: "Kurulum Profilleri" },
+          { id: "deployment-report", label: "Dağıtım Raporu" }
+        ]
+      },
+      { id: "notifications", label: "Bildirimler", icon: "🔔" },
+      {
+        label: "Desk Cihazlar",
+        icon: "📡",
+        children: [
+          { id: "desk", label: "Desk Cihazlar" },
+          { id: "desk-recordings", label: "Kayıtlarım" }
+        ]
+      }
     ]
   },
   {
@@ -93,15 +161,42 @@ const SECTIONS: { title: string; items: NavNode[] }[] = [
   {
     title: "Organizasyon",
     items: [
-      { id: "organizations", label: "Organizasyon & Lisansım", icon: "🏢" },
+      { id: "users", label: "Kullanıcılar", icon: "👥" },
+      { id: "departments", label: "Departmanlar", icon: "🏛" },
+      { id: "role-management", label: "Rol Yönetimi", icon: "🔐" },
       { id: "reports", label: "Raporlar", icon: "📊" },
+      { id: "my-license", label: "Lisansım", icon: "🔑" },
+      { id: "purchase", label: "Satın Al", icon: "🛒" },
       { id: "trash", label: "Çöp Kutusu", icon: "🗑" }
     ]
   },
   {
     title: "Yönetim",
     items: [
-      { id: "updates", label: "Güncelleme Uyumluluğu", icon: "↻" }
+      {
+        label: "Sistem & Loglar",
+        icon: "🗄",
+        children: [
+          { id: "audit-logs", label: "Denetim Kayıtları" },
+          { id: "sessions", label: "Oturumlar" }
+        ]
+      },
+      {
+        label: "Güncelleme Uyumluluğu",
+        icon: "↻",
+        children: [
+          { id: "updates", label: "Güncelleme Uyumluluğu" },
+          { id: "update-operations", label: "Güncelleme İşlemleri" }
+        ]
+      }
+    ]
+  },
+  {
+    title: "Yardım",
+    items: [
+      { id: "help-center", label: "Yardım Merkezi", icon: "❓" },
+      { id: "release-notes", label: "Sürüm Notları", icon: "📢" },
+      { id: "tools", label: "Araçlar", icon: "🔧" }
     ]
   }
 ];
@@ -116,12 +211,7 @@ export function Sidebar({
   onLogout: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({
-    Ajanlar: true,
-    Alarmlar: false,
-    "Destek Talepleri": false,
-    Güvenlik: false
-  });
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const toggleGroup = (label: string) =>
     setExpanded((prev) => ({ ...prev, [label]: !prev[label] }));
@@ -131,8 +221,8 @@ export function Sidebar({
   return (
     <aside
       style={{
-        width: 248,
-        minWidth: 248,
+        width: 252,
+        minWidth: 252,
         background: "#161618",
         borderRight: "1px solid #26262a",
         display: "flex",
@@ -166,18 +256,18 @@ export function Sidebar({
             justifyContent: "center",
             color: "#fff",
             fontWeight: 800,
-            fontSize: 16
+            fontSize: 15
           }}
         >
           IT
         </div>
         <span style={{ fontWeight: 700, fontSize: 17, letterSpacing: -0.3, color: "#fafafa" }}>
-          IT Platform
+          BT Takip
         </span>
       </div>
 
-      {/* Sidebar Search */}
-      <div style={{ padding: "12px 12px 6px" }}>
+      {/* Menu Search */}
+      <div style={{ padding: "10px 12px 6px" }}>
         <input
           type="text"
           value={query}
@@ -188,8 +278,8 @@ export function Sidebar({
         />
       </div>
 
-      {/* Navigation Tree */}
-      <nav style={{ flex: 1, overflowY: "auto", padding: "4px 10px 14px" }}>
+      {/* Scrollable Navigation Tree */}
+      <nav style={{ flex: 1, overflowY: "auto", padding: "2px 10px 14px" }}>
         {SECTIONS.map((sec) => {
           const visibleItems = sec.items.filter((item) => {
             if (!q) return true;
@@ -217,7 +307,7 @@ export function Sidebar({
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "space-between",
-                          padding: "8px 10px",
+                          padding: "7px 10px",
                           marginBottom: 2,
                           borderRadius: 7,
                           border: "none",
@@ -228,7 +318,7 @@ export function Sidebar({
                         }}
                       >
                         <span style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                          <span style={{ fontSize: 14, width: 18, textAlign: "center" }}>{item.icon}</span>
+                          <span style={{ fontSize: 13, width: 18, textAlign: "center" }}>{item.icon}</span>
                           <span>{item.label}</span>
                         </span>
                         <span style={{ fontSize: 11, color: "#71717a" }}>{isOpen ? "⌄" : "›"}</span>
@@ -278,7 +368,7 @@ export function Sidebar({
                       display: "flex",
                       alignItems: "center",
                       gap: 9,
-                      padding: "8px 10px",
+                      padding: "7px 10px",
                       marginBottom: 2,
                       borderRadius: 7,
                       border: "none",
@@ -290,7 +380,7 @@ export function Sidebar({
                       textAlign: "left"
                     }}
                   >
-                    <span style={{ fontSize: 14, width: 18, textAlign: "center" }}>{item.icon}</span>
+                    <span style={{ fontSize: 13, width: 18, textAlign: "center" }}>{item.icon}</span>
                     <span>{item.label}</span>
                   </button>
                 );
