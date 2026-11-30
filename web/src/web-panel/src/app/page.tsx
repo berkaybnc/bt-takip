@@ -9,7 +9,8 @@ import { AgentsMapView } from "../components/AgentsMapView";
 import { PerformanceView } from "../components/PerformanceView";
 import { EmployeeActivityView } from "../components/EmployeeActivityView";
 import { DeskDevicesView } from "../components/DeskDevicesView";
-import { AlarmsView, SecurityComplianceView } from "../components/AlarmsSecurityView";
+import { AlarmsModuleView } from "../components/AlarmsModuleView";
+import { SecurityComplianceView } from "../components/AlarmsSecurityView";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
 import { LoginView } from "../components/LoginView";
 import { authFetch, getStoredToken, setStoredToken } from "../lib/authFetch";
@@ -529,11 +530,33 @@ export default function ControlPanelPage() {
           )}
 
           {(activeView === "alarms" || activeView === "alarms-list" || activeView === "alarms-create" || activeView === "alarm-rules" || activeView === "notifications") && (
-            <AlarmsView
+            <AlarmsModuleView
               apiBase={API_BASE}
+              mode={
+                activeView === "alarms"
+                  ? "dashboard"
+                  : activeView === "alarms-create"
+                    ? "create"
+                    : activeView === "alarm-rules"
+                      ? "rules"
+                      : "list"
+              }
               alerts={alerts}
               rules={alertRules}
-              initialTab={activeView === "alarm-rules" || activeView === "alarms-create" ? "rules" : "list"}
+              devices={devices}
+              orgs={orgs}
+              onNavigate={(next) =>
+                setActiveView(
+                  next === "dashboard"
+                    ? "alarms"
+                    : next === "create"
+                      ? "alarms-create"
+                      : next === "rules"
+                        ? "alarm-rules"
+                        : "alarms-list"
+                )
+              }
+              onSelectAgent={openAgentDetail}
               onReload={loadAll}
             />
           )}

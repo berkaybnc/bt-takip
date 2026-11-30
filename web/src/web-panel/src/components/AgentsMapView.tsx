@@ -18,61 +18,78 @@ export function AgentsMapView({
 }) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const markerLayerRef = useRef<L.LayerGroup | null>(null);
+
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<"all" | "online" | "offline">("all");
+  const [countryFilter, setCountryFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
+  const [mapTheme, setMapTheme] = useState<"light" | "dark">("light");
+
+  const hasCoords = (d: DeviceSummary) =>
+    Boolean(
+      d.location &&
+        Number.isFinite(d.location.latitude) &&
+        Number.isFinite(d.location.longitude) &&
+        (d.location.latitude !== 0 || d.location.longitude !== 0)
+    );
+
+  const countries = useMemo(
+    () => [...new Set(devices.map((d) => d.location?.country).filter(Boolean))] as string[],
+    [devices]
+  );
 
   const filteredDevices = useMemo(() => {
     return devices.filter((d) => {
       if (filterStatus === "online" && !d.isOnline) return false;
       if (filterStatus === "offline" && d.isOnline) return false;
+      if (countryFilter !== "all" && (d.location?.country || "") !== countryFilter) return false;
       if (search.trim()) {
         const q = search.trim().toLowerCase();
-        const hay = `${d.hostname} ${d.activeUser} ${d.companyName ?? ""} ${d.location?.city ?? ""} ${d.location?.region ?? ""} ${d.location?.publicIp ?? ""}`.toLowerCase();
+        const hay = `${d.hostname} ${d.activeUser} ${d.companyName ?? ""} ${d.location?.city ?? ""} ${d.location?.region ?? ""} ${d.location?.country ?? ""} ${d.location?.publicIp ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [devices, filterStatus, search]);
+  }, [devices, filterStatus, countryFilter, search]);
 
-  const locatedDevices = useMemo(
-    () =>
-      filteredDevices.filter(
-        (d) =>
-          d.location &&
-          Number.isFinite(d.location.latitude) &&
-          Number.isFinite(d.location.longitude) &&
-          (d.location.latitude !== 0 || d.location.longitude !== 0)
-      ),
-    [filteredDevices]
-  );
+  const locatedDevices = useMemo(() => filteredDevices.filter(hasCoords), [filteredDevices]);
 
-  // Initialize Leaflet map once on client
+  const totalCount = devices.length;
+  const locatedTotal = devices.filter(hasCoords).length;
+  const onlineTotal = devices.filter((d) => d.isOnline).length;
+  const offlineTotal = totalCount - onlineTotal;
+  const unlocatedTotal = totalCount - locatedTotal;
+
+  // Initialize Leaflet OSM map once
   useEffect(() => {
     let mounted = true;
-    let mapInstance: L.Map | null = null;
-
     const init = async () => {
       if (!mapContainerRef.current || mapRef.current) return;
       const leaflet = (await import("leaflet")).default;
       if (!mounted || !mapContainerRef.current) return;
 
-      mapInstance = leaflet.map(mapContainerRef.current, {
+      const mapInstance = leaflet.map(mapContainerRef.current, {
         center: [39.0, 35.0],
-        zoom: 6,
+        zoom: 5,
         zoomControl: true
       });
 
-      leaflet
-        .tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-          attribution: "&copy; OpenStreetMap &copy; CARTO",
+      const url =
+        mapTheme === "light"
+          ? "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+          : "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+
+      tileLayerRef.current = leaflet
+        .tileLayer(url, {
+          attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
           subdomains: "abcd",
           maxZoom: 19
         })
         .addTo(mapInstance);
 
-      layerRef.current = leaflet.layerGroup().addTo(mapInstance);
+      markerLayerRef.current = leaflet.layerGroup().addTo(mapInstance);
       mapRef.current = mapInstance;
     };
 
@@ -83,22 +100,45 @@ export function AgentsMapView({
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
-        layerRef.current = null;
+        tileLayerRef.current = null;
+        markerLayerRef.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Update markers whenever locatedDevices changes
+  // Switch tile layer theme without destroying map
+  useEffect(() => {
+    const updateTiles = async () => {
+      if (!mapRef.current) return;
+      const leaflet = (await import("leaflet")).default;
+      if (tileLayerRef.current) {
+        mapRef.current.removeLayer(tileLayerRef.current);
+      }
+      const url =
+        mapTheme === "light"
+          ? "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+          : "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+      tileLayerRef.current = leaflet
+        .tileLayer(url, {
+          attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+          subdomains: "abcd",
+          maxZoom: 19
+        })
+        .addTo(mapRef.current);
+    };
+    updateTiles();
+  }, [mapTheme]);
+
+  // Render markers
   useEffect(() => {
     let active = true;
-
     const renderMarkers = async () => {
-      if (!mapRef.current || !layerRef.current) return;
+      if (!mapRef.current || !markerLayerRef.current) return;
       const leaflet = (await import("leaflet")).default;
-      if (!active || !mapRef.current || !layerRef.current) return;
+      if (!active || !mapRef.current || !markerLayerRef.current) return;
 
-      layerRef.current.clearLayers();
-
+      markerLayerRef.current.clearLayers();
       const bounds: [number, number][] = [];
 
       locatedDevices.forEach((d) => {
@@ -106,47 +146,45 @@ export function AgentsMapView({
         const coords: [number, number] = [loc.latitude, loc.longitude];
         bounds.push(coords);
 
-        const color = d.isOnline ? "#22c55e" : "#ef4444";
+        const isCrit = d.cpuUsagePercent >= 85 || d.ramUsagePercent >= 85 || d.diskUsagePercent >= 85;
+        const fillColor = isCrit ? "#ef4444" : d.isOnline ? "#22c55e" : "#71717a";
+
         const marker = leaflet.circleMarker(coords, {
           radius: selectedId === d.deviceId ? 11 : 8,
-          fillColor: color,
+          fillColor,
           color: "#ffffff",
           weight: 2,
           opacity: 1,
-          fillOpacity: 0.9
+          fillOpacity: 0.92
         });
 
-        const popupHtml = `
-          <div style="font-family:system-ui,-apple-system,sans-serif;min-width:210px;color:#111827;">
+        marker.bindPopup(`
+          <div style="font-family:system-ui,-apple-system,sans-serif;min-width:200px;color:#111827;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-              <strong style="font-size:14px;">${escapeHtml(d.hostname)}</strong>
-              <span style="font-size:11px;font-weight:700;color:${d.isOnline ? "#15803d" : "#b91c1c"};">
-                ${d.isOnline ? "● Çevrimiçi" : "● Çevrimdışı"}
+              <strong style="font-size:13.5px;">${escapeHtml(d.hostname)}</strong>
+              <span style="font-size:11px;font-weight:700;color:${d.isOnline ? "#15803d" : "#6b7280"};">
+                ${d.isOnline ? "● Çevrimiçi" : "○ Çevrimdışı"}
               </span>
             </div>
             <div style="font-size:12px;color:#374151;line-height:1.5;">
               <div><strong>Kullanıcı:</strong> ${escapeHtml(d.activeUser)}</div>
-              <div><strong>Firma:</strong> ${escapeHtml(d.companyName || "Atanmamış")}</div>
               <div><strong>Konum:</strong> ${escapeHtml([loc.city, loc.region, loc.country].filter(Boolean).join(", "))}</div>
-              <div><strong>Genel IP:</strong> <code>${escapeHtml(loc.publicIp)}</code></div>
+              <div><strong>Public IP:</strong> <code>${escapeHtml(loc.publicIp)}</code></div>
               ${loc.isp ? `<div><strong>ISS:</strong> ${escapeHtml(loc.isp)}</div>` : ""}
             </div>
           </div>
-        `;
-
-        marker.bindPopup(popupHtml);
+        `);
         marker.on("click", () => setSelectedId(d.deviceId));
-        marker.addTo(layerRef.current!);
+        marker.addTo(markerLayerRef.current!);
       });
 
       if (bounds.length === 1) {
-        mapRef.current.setView(bounds[0], 11);
+        mapRef.current.setView(bounds[0], 10);
       } else if (bounds.length > 1) {
-        mapRef.current.fitBounds(bounds, { padding: [50, 50], maxZoom: 12 });
+        mapRef.current.fitBounds(bounds, { padding: [45, 45], maxZoom: 11 });
       }
     };
 
-    // Slight delay on first mount so Leaflet finishes initializing
     const t = setTimeout(renderMarkers, 120);
     return () => {
       active = false;
@@ -157,154 +195,182 @@ export function AgentsMapView({
   const focusDevice = (d: DeviceSummary) => {
     setSelectedId(d.deviceId);
     if (d.location && mapRef.current) {
-      mapRef.current.flyTo([d.location.latitude, d.location.longitude], 12, { duration: 0.7 });
+      mapRef.current.flyTo([d.location.latitude, d.location.longitude], 11, { duration: 0.6 });
     }
   };
 
-  const selectedDevice = devices.find((d) => d.deviceId === selectedId) ?? null;
-
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: "#fafafa" }}>Ajan Haritası</h1>
-          <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
-            Konumu tespit edilen <strong style={{ color: "#4ade80" }}>{locatedDevices.length}</strong> / {filteredDevices.length} cihaz haritada gösteriliyor
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div>
+        <div style={{ fontSize: 11, color: "#71717a" }}>Ajanlar &gt; Ajan Haritası</div>
+        <h1 style={{ margin: "2px 0", fontSize: 20, fontWeight: 700, color: "#fafafa" }}>Ajan Konumları</h1>
+        <div style={{ fontSize: 12, color: "#a1a1aa" }}>Ajan coğrafi konumlarını ve bağlantı detaylarını görüntüleyin</div>
+      </div>
+
+      {/* 5 Top KPI Cards */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 10 }}>
+        <MapKpi icon="🌐" iconColor="#60a5fa" label="Toplam Ajan" value={totalCount} />
+        <MapKpi icon="📍" iconColor="#4ade80" label="Konumlu" value={locatedTotal} />
+        <MapKpi icon="●" iconColor="#22c55e" label="Çevrimiçi" value={onlineTotal} />
+        <MapKpi icon="○" iconColor="#71717a" label="Çevrimdışı" value={offlineTotal} />
+        <MapKpi icon="⚠" iconColor="#f97316" label="Konumsuz" value={unlocatedTotal} />
+      </div>
+
+      {/* Filter Bar */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cihaz, kullanıcı veya şehir ara..."
+            placeholder="Bilgisayar adı, şehir, IP ara..."
             className="input-dark"
-            style={{ width: 220 }}
+            style={{ width: 240 }}
           />
           <select
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value as "all" | "online" | "offline")}
             className="input-dark"
           >
-            <option value="all">Tümü ({devices.length})</option>
-            <option value="online">Çevrimiçi ({devices.filter((d) => d.isOnline).length})</option>
-            <option value="offline">Çevrimdışı ({devices.filter((d) => !d.isOnline).length})</option>
+            <option value="all">Tüm Durumlar</option>
+            <option value="online">Çevrimiçi</option>
+            <option value="offline">Çevrimdışı</option>
           </select>
-          <button onClick={onOpenSettings} className="btn-dark">
+          <select value={countryFilter} onChange={(e) => setCountryFilter(e.target.value)} className="input-dark">
+            <option value="all">Tüm Ülkeler</option>
+            {countries.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </div>
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            onClick={() => setMapTheme((t) => (t === "light" ? "dark" : "light"))}
+            className="btn-dark"
+            style={{ fontSize: 12 }}
+          >
+            {mapTheme === "light" ? "🌙 Koyu Harita" : "☀ Açık Harita"}
+          </button>
+          <button onClick={onOpenSettings} className="btn-dark" style={{ fontSize: 12 }}>
             ⚙ Konum Ayarları
           </button>
         </div>
       </div>
 
-      {/* Map + Side Device List */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.65fr 1fr", gap: 14, alignItems: "start" }}>
-        <div className="card" style={{ overflow: "hidden", position: "relative" }}>
-          <div ref={mapContainerRef} style={{ width: "100%", height: 520, background: "#09090b" }} />
-          {locatedDevices.length === 0 && (
-            <div
-              style={{
-                position: "absolute",
-                bottom: 14,
-                left: 14,
-                right: 14,
-                background: "rgba(24, 24, 27, 0.92)",
-                border: "1px solid #3f3f46",
-                borderRadius: 8,
-                padding: "10px 14px",
-                fontSize: 12,
-                color: "#d4d4d8",
-                zIndex: 500
-              }}
-            >
-              📍 Bağlı ajanların genel IP konumları sunucu tarafından otomatik çözülür. Cihazlar bir sonraki bağlantıda haritada otomatik belirecektir.
-            </div>
-          )}
+      {/* Legend Strip */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5, color: "#a1a1aa", padding: "0 2px" }}>
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+          <span>Açıklama:</span>
+          <span><span style={{ color: "#22c55e" }}>●</span> Çevrimiçi</span>
+          <span><span style={{ color: "#71717a" }}>●</span> Çevrimdışı</span>
+          <span><span style={{ color: "#f97316" }}>●</span> Konumsuz</span>
+          <span><span style={{ color: "#ef4444" }}>●</span> Kritik</span>
         </div>
+        <span>{filteredDevices.length} toplam ajan</span>
+      </div>
 
-        <div className="card" style={{ padding: 14, maxHeight: 520, overflowY: "auto" }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: "#fafafa", marginBottom: 10 }}>
-            Cihaz Konumları ({filteredDevices.length})
-          </div>
+      {/* Full-Width OpenStreetMap (Leaflet) */}
+      <div className="card" style={{ overflow: "hidden", position: "relative" }}>
+        <div ref={mapContainerRef} style={{ width: "100%", height: 390, background: mapTheme === "light" ? "#f4f4f5" : "#09090b" }} />
+      </div>
 
-          {filteredDevices.length === 0 ? (
-            <div style={{ fontSize: 13, color: "#71717a", padding: "18px 0" }}>
-              Filtreye uygun cihaz bulunamadı.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {filteredDevices.map((d) => {
+      {/* Full-Width Location Table */}
+      <div className="card" style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+          <thead>
+            <tr style={{ textAlign: "left", borderBottom: "1px solid #2a2a2e", color: "#71717a", fontSize: 11.5 }}>
+              <th style={{ padding: "9px 10px" }}>Bilgisayar Adı</th>
+              <th style={{ padding: "9px 10px" }}>Durum</th>
+              <th style={{ padding: "9px 10px" }}>Kullanıcı Adı</th>
+              <th style={{ padding: "9px 10px" }}>Şehir</th>
+              <th style={{ padding: "9px 10px" }}>Bölge</th>
+              <th style={{ padding: "9px 10px" }}>Ülke</th>
+              <th style={{ padding: "9px 10px" }}>Koordinatlar</th>
+              <th style={{ padding: "9px 10px" }}>Kaynak</th>
+              <th style={{ padding: "9px 10px" }}>Public IP</th>
+              <th style={{ padding: "9px 10px" }}>Son Güncelleme</th>
+              <th style={{ padding: "9px 10px", textAlign: "right" }}>İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredDevices.length === 0 ? (
+              <tr>
+                <td colSpan={11} style={{ padding: 24, textAlign: "center", color: "#71717a" }}>
+                  Kriterlere uygun ajan bulunamadı.
+                </td>
+              </tr>
+            ) : (
+              filteredDevices.map((d) => {
+                const loc = d.location;
                 const isSel = selectedId === d.deviceId;
                 return (
-                  <div
+                  <tr
                     key={d.deviceId}
                     onClick={() => focusDevice(d)}
                     style={{
-                      padding: "10px 12px",
-                      borderRadius: 8,
-                      background: isSel ? "#27272c" : "#141417",
-                      border: isSel ? "1px solid #e87a1e" : "1px solid #27272a",
-                      cursor: "pointer"
+                      borderBottom: "1px solid #242429",
+                      cursor: "pointer",
+                      background: isSel ? "rgba(37, 99, 235, 0.12)" : "transparent"
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <strong style={{ fontSize: 13, color: "#fafafa" }}>{d.hostname}</strong>
-                      <span
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 600,
-                          padding: "2px 7px",
-                          borderRadius: 999,
-                          background: d.isOnline ? "#14532d" : "#450a0a",
-                          color: d.isOnline ? "#4ade80" : "#f87171"
+                    <td style={{ padding: "9px 10px", fontWeight: 600, color: "#fafafa" }}>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectAgent(d);
                         }}
+                        style={{ background: "none", border: "none", color: "#60a5fa", cursor: "pointer", padding: 0, fontWeight: 600 }}
                       >
-                        {d.isOnline ? "● Çevrimiçi" : "● Çevrimdışı"}
+                        {d.hostname}
+                      </button>
+                    </td>
+                    <td style={{ padding: "9px 10px", whiteSpace: "nowrap" }}>
+                      <span style={{ color: d.isOnline ? "#4ade80" : "#a1a1aa", fontWeight: 600 }}>
+                        {d.isOnline ? "● Çevrimiçi" : "○ Çevrimdışı"}
                       </span>
-                    </div>
-                    <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 4 }}>
-                      👤 {d.activeUser} • 🏢 {d.companyName || "Atanmamış"}
-                    </div>
-                    <div style={{ fontSize: 12, color: d.location ? "#60a5fa" : "#71717a", marginTop: 3 }}>
-                      {d.location
-                        ? `📍 ${[d.location.city, d.location.region, d.location.country].filter(Boolean).join(", ")} (${d.location.publicIp})`
-                        : "📍 Konum bekleniyor..."}
-                    </div>
-                    {isSel && (
-                      <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectAgent(d);
-                          }}
-                          className="btn-dark"
-                          style={{ fontSize: 11, padding: "4px 9px" }}
-                        >
-                          Detay →
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRemoteConnect(d.remoteId, d.hostname);
-                          }}
-                          className="btn-accent"
-                          style={{ fontSize: 11, padding: "4px 9px" }}
-                        >
-                          📡 RustDesk
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                    </td>
+                    <td style={{ padding: "9px 10px", color: "#d4d4d8" }}>{d.activeUser || "-"}</td>
+                    <td style={{ padding: "9px 10px", color: "#e4e4e7" }}>{loc?.city || "-"}</td>
+                    <td style={{ padding: "9px 10px", color: "#a1a1aa" }}>{loc?.region || "-"}</td>
+                    <td style={{ padding: "9px 10px", color: "#a1a1aa" }}>{loc?.country || "-"}</td>
+                    <td style={{ padding: "9px 10px", fontFamily: "monospace", color: "#d4d4d8" }}>
+                      {loc ? `${loc.latitude.toFixed(4)}, ${loc.longitude.toFixed(4)}` : "-"}
+                    </td>
+                    <td style={{ padding: "9px 10px", color: "#a1a1aa" }}>{loc ? "IP" : "-"}</td>
+                    <td style={{ padding: "9px 10px", fontFamily: "monospace", color: "#60a5fa" }}>{loc?.publicIp || "-"}</td>
+                    <td style={{ padding: "9px 10px", color: "#71717a", whiteSpace: "nowrap" }}>
+                      {loc ? new Date(loc.resolvedAtUtc).toLocaleString("tr-TR") : "-"}
+                    </td>
+                    <td style={{ padding: "9px 10px", textAlign: "right" }}>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoteConnect(d.remoteId, d.hostname);
+                        }}
+                        className="btn-dark"
+                        style={{ fontSize: 11, padding: "3px 8px" }}
+                      >
+                        📡 RustDesk
+                      </button>
+                    </td>
+                  </tr>
                 );
-              })}
-            </div>
-          )}
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
-          {selectedDevice?.location && (
-            <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid #26262a", fontSize: 11, color: "#71717a" }}>
-              Koordinat: <code style={{ color: "#e4e4e7" }}>{selectedDevice.location.latitude.toFixed(4)}, {selectedDevice.location.longitude.toFixed(4)}</code>
-              {selectedDevice.location.isp ? ` • ISS: ${selectedDevice.location.isp}` : ""}
-            </div>
-          )}
-        </div>
+function MapKpi({ icon, iconColor, label, value }: { icon: string; iconColor: string; label: string; value: number }) {
+  return (
+    <div className="card" style={{ padding: "11px 14px", display: "flex", alignItems: "center", gap: 10 }}>
+      <span style={{ color: iconColor, fontSize: 15 }}>{icon}</span>
+      <div>
+        <div style={{ fontSize: 11, color: "#a1a1aa" }}>{label}</div>
+        <div style={{ fontSize: 17, fontWeight: 700, color: "#fafafa", lineHeight: 1.1 }}>{value}</div>
       </div>
     </div>
   );
