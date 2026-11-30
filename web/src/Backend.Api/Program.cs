@@ -20,6 +20,7 @@ builder.Services.AddSingleton<CredentialVaultService>();
 builder.Services.AddSingleton<AssetManagementService>();
 builder.Services.AddSingleton<EnterpriseSecurityService>();
 builder.Services.AddSingleton<AgentSettingsService>();
+builder.Services.AddSingleton<GeoLocationService>();
 
 builder.Services.AddSignalR(options =>
 {

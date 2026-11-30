@@ -83,7 +83,19 @@ export interface DeviceSummary {
   notes?: string;
   openPorts?: number[];
   lastSeenUtc: string;
+  location?: DeviceLocation | null;
   latestInventory?: HardwareInventory;
+}
+
+export interface DeviceLocation {
+  publicIp: string;
+  city: string;
+  region: string;
+  country: string;
+  isp: string;
+  latitude: number;
+  longitude: number;
+  resolvedAtUtc: string;
 }
 
 export interface DeviceTelemetryPoint {

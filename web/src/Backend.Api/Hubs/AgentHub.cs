@@ -8,11 +8,30 @@ namespace Backend.Api.Hubs;
 public sealed class AgentHub(
     DeviceStore store,
     RemoteSessionManager sessions,
+    GeoLocationService geo,
     ILogger<AgentHub> logger) : Hub<IAgentClient>, IAgentHubServer
 {
+    private void TriggerLocationResolve(string deviceId)
+    {
+        var ip = GeoLocationService.ExtractClientIp(Context.GetHttpContext());
+        if (string.IsNullOrWhiteSpace(ip) || !store.NeedsLocationUpdate(deviceId, ip)) return;
+
+        _ = Task.Run(async () =>
+        {
+            var loc = await geo.ResolveAsync(ip);
+            if (loc is not null)
+            {
+                store.UpdateLocation(deviceId, loc);
+                logger.LogInformation("Location resolved for {DeviceId}: {City}, {Country} ({Ip})",
+                    deviceId, loc.City, loc.Country, loc.PublicIp);
+            }
+        });
+    }
+
     public Task RegisterAgent(HardwareInventoryDto inventory)
     {
         store.UpsertInventory(Context.ConnectionId, inventory);
+        TriggerLocationResolve(inventory.DeviceId);
         logger.LogInformation("Agent registered: {Hostname} ({DeviceId}) RemoteId={RemoteId}",
             inventory.Hostname, inventory.DeviceId, inventory.RemoteId);
         return Task.CompletedTask;
@@ -21,6 +40,7 @@ public sealed class AgentHub(
     public Task SendTelemetry(TelemetrySnapshotDto telemetry)
     {
         store.UpdateTelemetry(Context.ConnectionId, telemetry);
+        TriggerLocationResolve(telemetry.DeviceId);
         return Task.CompletedTask;
     }
 

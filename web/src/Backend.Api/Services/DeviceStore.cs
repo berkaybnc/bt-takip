@@ -14,6 +14,7 @@ public sealed class DeviceRecord
     public string Tag { get; set; } = string.Empty;
     public string Department { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    public DeviceLocationDto? Location { get; set; }
     public HardwareInventoryDto? LatestInventory { get; set; }
     public TelemetrySnapshotDto? LatestTelemetry { get; set; }
     public AdvancedMonitoringSnapshotDto? LatestMonitoring { get; set; }
@@ -29,6 +30,7 @@ internal sealed class PersistedDeviceRecord
     public string Tag { get; set; } = string.Empty;
     public string Department { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    public DeviceLocationDto? Location { get; set; }
     public HardwareInventoryDto? LatestInventory { get; set; }
     public TelemetrySnapshotDto? LatestTelemetry { get; set; }
     public AdvancedMonitoringSnapshotDto? LatestMonitoring { get; set; }
@@ -68,6 +70,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                     Tag = p.Tag,
                     Department = p.Department,
                     Notes = p.Notes,
+                    Location = p.Location,
                     LatestInventory = p.LatestInventory,
                     LatestTelemetry = p.LatestTelemetry,
                     LatestMonitoring = p.LatestMonitoring
@@ -99,6 +102,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                 Tag = d.Tag,
                 Department = d.Department,
                 Notes = d.Notes,
+                Location = d.Location,
                 LatestInventory = d.LatestInventory,
                 LatestTelemetry = d.LatestTelemetry,
                 LatestMonitoring = d.LatestMonitoring,
@@ -282,6 +286,23 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         return GetDevice(deviceId);
     }
 
+    public bool NeedsLocationUpdate(string deviceId, string? publicIp)
+    {
+        if (string.IsNullOrWhiteSpace(publicIp)) return false;
+        if (!_devices.TryGetValue(deviceId, out var rec)) return true;
+        return rec.Location is null ||
+               !string.Equals(rec.Location.PublicIp, publicIp, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public void UpdateLocation(string deviceId, DeviceLocationDto location)
+    {
+        if (_devices.TryGetValue(deviceId, out var rec))
+        {
+            rec.Location = location;
+            PersistDevices(force: true);
+        }
+    }
+
     public void UpdateAdvancedMonitoring(string connectionId, AdvancedMonitoringSnapshotDto snapshot)
     {
         _connectionToDevice[connectionId] = snapshot.DeviceId;
@@ -357,6 +378,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                     Notes = d.Notes,
                     OpenPorts = d.LatestTelemetry?.OpenPorts ?? [],
                     LastSeenUtc = d.LastSeenUtc,
+                    Location = d.Location,
                     LatestInventory = d.LatestInventory
                 };
             })

@@ -5,6 +5,7 @@ import { Sidebar, NavView } from "../components/Sidebar";
 import { ActivityPoint, AgentActivityChart, DonutChart, HorizontalBarList } from "../components/DashboardCharts";
 import { AgentDetailView } from "../components/AgentDetailView";
 import { AgentSettingsView } from "../components/AgentSettingsView";
+import { AgentsMapView } from "../components/AgentsMapView";
 import { AlarmsView, SecurityComplianceView } from "../components/AlarmsSecurityView";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
 import { LoginView } from "../components/LoginView";
@@ -571,7 +572,16 @@ export default function ControlPanelPage() {
             />
           )}
 
-          {(activeView === "desk" || activeView === "desk-recordings" || activeView === "employee-activity" || activeView === "agents-map" || activeView === "network-devices" || activeView === "network-credentials" || activeView === "network-profiles" || activeView === "network-blocking" || activeView === "packages" || activeView === "package-deployments" || activeView === "maintenance-windows" || activeView === "smart-groups" || activeView === "package-bundles" || activeView === "deployment-report" || activeView === "audit-logs" || activeView === "sessions" || activeView === "updates" || activeView === "update-operations" || activeView === "help-center" || activeView === "release-notes" || activeView === "tools") && (
+          {activeView === "agents-map" && (
+            <AgentsMapView
+              devices={devices}
+              onSelectAgent={openAgentDetail}
+              onRemoteConnect={triggerRemoteConnect}
+              onOpenSettings={() => setActiveView("agent-settings")}
+            />
+          )}
+
+          {(activeView === "desk" || activeView === "desk-recordings" || activeView === "employee-activity" || activeView === "network-devices" || activeView === "network-credentials" || activeView === "network-profiles" || activeView === "network-blocking" || activeView === "packages" || activeView === "package-deployments" || activeView === "maintenance-windows" || activeView === "smart-groups" || activeView === "package-bundles" || activeView === "deployment-report" || activeView === "audit-logs" || activeView === "sessions" || activeView === "updates" || activeView === "update-operations" || activeView === "help-center" || activeView === "release-notes" || activeView === "tools") && (
             <div className="card" style={{ padding: 20 }}>
               <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>
                 {activeView === "desk" ? `Desk Cihazlar & Aktif Oturumlar (${sessions.length})` :

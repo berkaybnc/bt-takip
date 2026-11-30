@@ -108,7 +108,20 @@ public sealed record DeviceSummaryDto
     public string Notes { get; init; } = string.Empty;
     public List<int> OpenPorts { get; init; } = new();
     public DateTime LastSeenUtc { get; init; }
+    public DeviceLocationDto? Location { get; init; }
     public HardwareInventoryDto? LatestInventory { get; init; }
+}
+
+public sealed record DeviceLocationDto
+{
+    public string PublicIp { get; init; } = string.Empty;
+    public string City { get; init; } = string.Empty;
+    public string Region { get; init; } = string.Empty;
+    public string Country { get; init; } = string.Empty;
+    public string Isp { get; init; } = string.Empty;
+    public double Latitude { get; init; }
+    public double Longitude { get; init; }
+    public DateTime ResolvedAtUtc { get; init; } = DateTime.UtcNow;
 }
 
 public sealed record DeviceMetaUpdateDto
