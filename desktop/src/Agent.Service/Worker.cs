@@ -19,18 +19,26 @@ public sealed class Worker(
         var telemetrySeconds = configuration.GetValue("Agent:TelemetryIntervalSeconds", 10);
         var tickCount = 0;
 
-        // Auto-load agent-config.json placed next to the executable
+        // Auto-load agent-config.json placed next to the executable or working directory
         try
         {
-            var cfgPath = Path.Combine(AppContext.BaseDirectory, "agent-config.json");
-            if (File.Exists(cfgPath))
+            var candidates = new[]
+            {
+                Path.Combine(AppContext.BaseDirectory, "agent-config.json"),
+                Path.Combine(Environment.CurrentDirectory, "agent-config.json")
+            };
+            var cfgPath = candidates.FirstOrDefault(File.Exists);
+            if (cfgPath is not null)
             {
                 using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(cfgPath));
-                if (doc.RootElement.TryGetProperty("ServerUrl", out var urlProp) && !string.IsNullOrWhiteSpace(urlProp.GetString()))
-                    serverUrl = urlProp.GetString()!.Trim();
-                if (doc.RootElement.TryGetProperty("CustomerToken", out var tokProp) && !string.IsNullOrWhiteSpace(tokProp.GetString()))
-                    customerToken = tokProp.GetString()!.Trim();
-                logger.LogInformation("Loaded external agent-config.json: Server={ServerUrl}", serverUrl);
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (prop.Name.Equals("ServerUrl", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                        serverUrl = prop.Value.GetString()!.Trim();
+                    else if (prop.Name.Equals("CustomerToken", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                        customerToken = prop.Value.GetString()!.Trim();
+                }
+                logger.LogInformation("Loaded external agent-config.json from {Path}: Server={ServerUrl}", cfgPath, serverUrl);
             }
         }
         catch (Exception ex)
