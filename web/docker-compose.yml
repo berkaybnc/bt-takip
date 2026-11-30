@@ -30,11 +30,14 @@ services:
       RELEASES_DIR: /app/releases
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
       VAULT__MASTERKEY: ${VAULT_MASTER_KEY:-ChangeMe32CharMasterKey!}
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-ChangeMe32CharJwtSigningKey!}
+      SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-admin@bttakip.local}
+      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-Admin123!}
       PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5100}
     volumes:
       - releases_data:/app/releases
-    ports:
-      - "5100:5100"
+    expose:
+      - "5100"
     depends_on:
       postgres:
         condition: service_healthy
@@ -48,8 +51,8 @@ services:
     restart: unless-stopped
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5100}
-    ports:
-      - "3000:3000"
+    expose:
+      - "3000"
     depends_on:
       - backend
 

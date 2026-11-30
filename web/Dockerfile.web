@@ -4,8 +4,8 @@ WORKDIR /app
 ARG NEXT_PUBLIC_API_URL=http://localhost:5100
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
-COPY src/web-panel/package.json ./
-RUN npm install
+COPY src/web-panel/package.json src/web-panel/package-lock.json* ./
+RUN npm ci || npm install
 
 COPY src/web-panel/ ./
 RUN npm run build
