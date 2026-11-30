@@ -135,12 +135,21 @@ export default function ControlPanelPage() {
   }, [user, companyFilter]);
 
   const triggerRemoteConnect = async (remoteId: string, hostname: string) => {
-    const res = await authFetch(`${API_BASE}/api/remote/connect`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetRemoteId: remoteId, requesterName: user?.fullName || "Web Panel", mode: "RemoteControl" })
-    });
-    setToast(res.ok ? `${hostname} (${remoteId}) için uzak masaüstü oturumu başlatıldı.` : `${hostname} çevrimdışı veya yetkiniz yok.`);
+    const cleanId = remoteId.replace(/\s+/g, "").trim();
+    if (!cleanId) {
+      setToast(`${hostname} için RustDesk ID bulunamadı.`);
+      return;
+    }
+
+    try {
+      await navigator.clipboard?.writeText(cleanId);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+
+    // Launch local RustDesk client directly via URI protocol
+    window.location.href = `rustdesk://${cleanId}`;
+    setToast(`RustDesk başlatılıyor: ${hostname} (ID: ${cleanId} panoya kopyalandı).`);
   };
 
   const triggerInventoryRefresh = async (deviceId: string) => {

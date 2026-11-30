@@ -134,7 +134,7 @@ export function AgentsListView({
                   <td style={{ padding: 11, fontSize: 12, color: "#71717a" }}>{new Date(d.lastSeenUtc).toLocaleTimeString("tr-TR")}</td>
                   <td style={{ padding: 11, display: "flex", gap: 6 }}>
                     <button onClick={() => onSelectAgent(d)} className="btn-dark">Detay</button>
-                    <button onClick={() => onRemoteConnect(d.remoteId, d.hostname)} className="btn-accent">Desk</button>
+                    <button onClick={() => onRemoteConnect(d.remoteId, d.hostname)} className="btn-accent">RustDesk</button>
                     <button onClick={() => onRefreshInventory(d.deviceId)} className="btn-dark" title="Envanteri Yenile">↻</button>
                   </td>
                 </tr>

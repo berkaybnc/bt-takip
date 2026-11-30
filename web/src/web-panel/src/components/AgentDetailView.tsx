@@ -191,7 +191,7 @@ export function AgentDetailView({
             <button onClick={onBack} className="btn-dark">← Listeye Dön</button>
             <button onClick={() => onRefreshInventory(device.deviceId)} className="btn-dark">↻ Envanteri Yenile</button>
             <button onClick={() => onRemoteConnect(device.remoteId, device.hostname)} className="btn-accent">
-              📡 Desk Bağlan ({device.remoteId})
+              📡 RustDesk Bağlan ({device.remoteId})
             </button>
           </div>
         </div>

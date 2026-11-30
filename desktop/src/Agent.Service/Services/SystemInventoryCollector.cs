@@ -22,9 +22,92 @@ public sealed class SystemInventoryCollector
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
         _deviceId = Convert.ToHexString(hash)[..16].ToLowerInvariant();
 
-        var numeric = BitConverter.ToUInt32(hash, 0) % 900_000_000 + 100_000_000;
-        var raw = numeric.ToString("D9");
-        _remoteId = $"{raw[..3]} {raw[3..6]} {raw[6..9]}";
+        var rustDeskId = DetectRustDeskId();
+        if (!string.IsNullOrWhiteSpace(rustDeskId))
+        {
+            _remoteId = rustDeskId;
+        }
+        else
+        {
+            var numeric = BitConverter.ToUInt32(hash, 0) % 900_000_000 + 100_000_000;
+            var raw = numeric.ToString("D9");
+            _remoteId = $"{raw[..3]} {raw[3..6]} {raw[6..9]}";
+        }
+    }
+
+    private static string? DetectRustDeskId()
+    {
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var exePaths = new[]
+                {
+                    @"C:\Program Files\RustDesk\rustdesk.exe",
+                    @"C:\Program Files (x86)\RustDesk\rustdesk.exe"
+                };
+                foreach (var exe in exePaths)
+                {
+                    if (File.Exists(exe))
+                    {
+                        var id = RunShellCommand(exe, "--get-id").Trim();
+                        if (id.Length >= 6 && id.All(char.IsDigit)) return id;
+                    }
+                }
+
+                var tomlPaths = new[]
+                {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RustDesk", "config", "RustDesk.toml"),
+                    @"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml"
+                };
+                foreach (var toml in tomlPaths)
+                {
+                    var id = ParseRustDeskTomlId(toml);
+                    if (!string.IsNullOrWhiteSpace(id)) return id;
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                var macExe = "/Applications/RustDesk.app/Contents/MacOS/RustDesk";
+                if (File.Exists(macExe))
+                {
+                    var id = RunShellCommand(macExe, "--get-id").Trim();
+                    if (id.Length >= 6 && id.All(char.IsDigit)) return id;
+                }
+                var macToml = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Preferences", "com.carriez.RustDesk", "RustDesk.toml");
+                var parsed = ParseRustDeskTomlId(macToml);
+                if (!string.IsNullOrWhiteSpace(parsed)) return parsed;
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                var id = RunShellCommand("rustdesk", "--get-id").Trim();
+                if (id.Length >= 6 && id.All(char.IsDigit)) return id;
+                var linToml = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "rustdesk", "RustDesk.toml");
+                var parsed = ParseRustDeskTomlId(linToml);
+                if (!string.IsNullOrWhiteSpace(parsed)) return parsed;
+            }
+        }
+        catch
+        {
+            // Fallback to generated ID if RustDesk is not installed
+        }
+
+        return null;
+    }
+
+    private static string? ParseRustDeskTomlId(string path)
+    {
+        if (!File.Exists(path)) return null;
+        foreach (var line in File.ReadLines(path))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("id", StringComparison.OrdinalIgnoreCase) && trimmed.Contains('='))
+            {
+                var val = trimmed.Split('=', 2)[1].Trim().Trim('\'', '"');
+                if (val.Length >= 6 && val.All(char.IsDigit)) return val;
+            }
+        }
+        return null;
     }
 
     public string DeviceId => _deviceId;
