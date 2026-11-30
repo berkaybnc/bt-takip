@@ -113,7 +113,18 @@ export function AgentDetailView({
   };
 
   const inv = device.latestInventory;
-  const primaryNic = inv?.networkInterfaces?.[0];
+  const sortedNics = useMemo(() => {
+    const list = [...(inv?.networkInterfaces ?? [])];
+    return list.sort((a, b) => {
+      const aUp = a.status.toLowerCase() === "up" && !a.ipAddress.startsWith("169.254.") ? 1 : 0;
+      const bUp = b.status.toLowerCase() === "up" && !b.ipAddress.startsWith("169.254.") ? 1 : 0;
+      return bUp - aUp;
+    });
+  }, [inv]);
+  const primaryNic =
+    sortedNics.find((n) => n.status.toLowerCase() === "up" && !n.ipAddress.startsWith("169.254.")) ??
+    sortedNics.find((n) => n.status.toLowerCase() === "up") ??
+    sortedNics[0];
   const deviceAlerts = alerts.filter((a) => a.deviceId === device.deviceId || a.hostname === device.hostname);
   const softwareList = useMemo(
     () => (inv?.installedSoftware ?? []).filter((s) => s.name.toLowerCase().includes(swQuery.trim().toLowerCase())),
@@ -458,17 +469,22 @@ export function AgentDetailView({
                 </tr>
               </thead>
               <tbody>
-                {(inv?.networkInterfaces ?? []).map((n, idx) => (
-                  <tr key={idx} style={{ borderBottom: "1px solid #242429" }}>
-                    <td style={{ padding: 8, fontWeight: 600 }}>{n.name}</td>
-                    <td style={{ padding: 8, fontFamily: "monospace", color: "#60a5fa" }}>{n.ipAddress}</td>
-                    <td style={{ padding: 8, fontFamily: "monospace", color: "#a1a1aa" }}>{n.macAddress}</td>
-                    <td style={{ padding: 8, fontFamily: "monospace" }}>{n.gatewayIp || "-"}</td>
-                    <td style={{ padding: 8, fontFamily: "monospace", fontSize: 12 }}>{n.dnsServers || "-"}</td>
-                    <td style={{ padding: 8 }}>{n.bytesSentMb ?? 0} / {n.bytesReceivedMb ?? 0}</td>
-                    <td style={{ padding: 8, color: "#4ade80" }}>{n.status}</td>
-                  </tr>
-                ))}
+                {sortedNics.map((n, idx) => {
+                  const isUp = n.status.toLowerCase() === "up";
+                  return (
+                    <tr key={idx} style={{ borderBottom: "1px solid #242429", opacity: isUp ? 1 : 0.6 }}>
+                      <td style={{ padding: 8, fontWeight: 600 }}>{n.name}</td>
+                      <td style={{ padding: 8, fontFamily: "monospace", color: isUp ? "#60a5fa" : "#71717a" }}>{n.ipAddress}</td>
+                      <td style={{ padding: 8, fontFamily: "monospace", color: "#a1a1aa" }}>{n.macAddress}</td>
+                      <td style={{ padding: 8, fontFamily: "monospace" }}>{isUp ? (n.gatewayIp || "-") : "-"}</td>
+                      <td style={{ padding: 8, fontFamily: "monospace", fontSize: 12 }}>{isUp ? (n.dnsServers || "-") : "-"}</td>
+                      <td style={{ padding: 8 }}>{n.bytesSentMb ?? 0} / {n.bytesReceivedMb ?? 0}</td>
+                      <td style={{ padding: 8, fontWeight: 600, color: isUp ? "#4ade80" : "#71717a" }}>
+                        {isUp ? "● Aktif" : "○ Bağlı Değil"}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

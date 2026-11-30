@@ -188,7 +188,10 @@ public sealed class SystemInventoryCollector
         {
             // Ignore NIC enumeration errors
         }
-        return list;
+        return list
+            .OrderByDescending(n => n.Status == "Up" && !n.IpAddress.StartsWith("169.254."))
+            .ThenByDescending(n => n.Status == "Up")
+            .ToList();
     }
 
     private static List<InstalledSoftwareDto> CollectInstalledSoftware()
