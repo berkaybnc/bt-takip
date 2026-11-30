@@ -10,9 +10,13 @@ public sealed class DeviceRecord
     public string RemoteId { get; set; } = string.Empty;
     public bool IsOnline { get; set; }
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
+    public string Tag { get; set; } = string.Empty;
+    public string Department { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
     public HardwareInventoryDto? LatestInventory { get; set; }
     public TelemetrySnapshotDto? LatestTelemetry { get; set; }
     public AdvancedMonitoringSnapshotDto? LatestMonitoring { get; set; }
+    public ConcurrentQueue<DeviceTelemetryPointDto> TelemetryHistory { get; } = new();
 }
 
 public sealed record ActivityPointDto(DateTime TimestampUtc, int OnlineCount, int TotalCount);
@@ -97,9 +101,30 @@ public sealed class DeviceStore(AlertEngine alertEngine)
                 return existing;
             });
 
+        record.TelemetryHistory.Enqueue(new DeviceTelemetryPointDto
+        {
+            TimestampUtc = telemetry.TimestampUtc,
+            CpuUsagePercent = telemetry.CpuUsagePercent,
+            RamUsagePercent = telemetry.RamUsagePercent,
+            DiskUsagePercent = telemetry.DiskUsagePercent
+        });
+        while (record.TelemetryHistory.Count > 120) record.TelemetryHistory.TryDequeue(out _);
+
         alertEngine.EvaluateTelemetry(telemetry);
         RecordActivitySample();
         return record;
+    }
+
+    public IReadOnlyList<DeviceTelemetryPointDto> GetDeviceHistory(string deviceId) =>
+        _devices.TryGetValue(deviceId, out var rec) ? rec.TelemetryHistory.ToList() : [];
+
+    public DeviceSummaryDto? UpdateDeviceMeta(string deviceId, DeviceMetaUpdateDto meta)
+    {
+        if (!_devices.TryGetValue(deviceId, out var rec)) return null;
+        rec.Tag = meta.Tag.Trim();
+        rec.Department = meta.Department.Trim();
+        rec.Notes = meta.Notes.Trim();
+        return GetDevice(deviceId);
     }
 
     public void UpdateAdvancedMonitoring(string connectionId, AdvancedMonitoringSnapshotDto snapshot)
@@ -170,6 +195,11 @@ public sealed class DeviceStore(AlertEngine alertEngine)
                 DiskUsagePercent = d.LatestTelemetry?.DiskUsagePercent ?? 0,
                 UptimeSeconds = d.LatestTelemetry?.UptimeSeconds ?? 0,
                 AntivirusStatus = d.LatestTelemetry?.AntivirusStatus ?? "Unknown",
+                FirewallStatus = d.LatestTelemetry?.FirewallStatus ?? "Unknown",
+                Tag = d.Tag,
+                Department = d.Department,
+                Notes = d.Notes,
+                OpenPorts = d.LatestTelemetry?.OpenPorts ?? [],
                 LastSeenUtc = d.LastSeenUtc,
                 LatestInventory = d.LatestInventory
             })

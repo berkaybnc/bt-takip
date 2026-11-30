@@ -11,6 +11,11 @@ export interface NetworkInterfaceInfo {
   ipAddress: string;
   macAddress: string;
   status: string;
+  gatewayIp?: string;
+  dnsServers?: string;
+  linkSpeedMbps?: number;
+  bytesSentMb?: number;
+  bytesReceivedMb?: number;
 }
 
 export interface InstalledSoftware {
@@ -30,6 +35,13 @@ export interface HardwareInventory {
   cpuModel: string;
   cpuCores: number;
   totalRamMb: number;
+  manufacturer?: string;
+  model?: string;
+  serialNumber?: string;
+  biosVersion?: string;
+  gpuModel?: string;
+  virtualizationType?: string;
+  domainName?: string;
   activeUser: string;
   agentVersion: string;
   disks: DiskInfo[];
@@ -51,8 +63,20 @@ export interface DeviceSummary {
   diskUsagePercent: number;
   uptimeSeconds: number;
   antivirusStatus: string;
+  firewallStatus?: string;
+  tag?: string;
+  department?: string;
+  notes?: string;
+  openPorts?: number[];
   lastSeenUtc: string;
   latestInventory?: HardwareInventory;
+}
+
+export interface DeviceTelemetryPoint {
+  timestampUtc: string;
+  cpuUsagePercent: number;
+  ramUsagePercent: number;
+  diskUsagePercent: number;
 }
 
 export interface AdvancedMonitoringSnapshot {

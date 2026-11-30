@@ -45,6 +45,13 @@ public sealed class SystemInventoryCollector
             CpuModel = GetCpuModel(),
             CpuCores = Environment.ProcessorCount,
             TotalRamMb = GetTotalRamMb(),
+            Manufacturer = GetManufacturer(),
+            Model = GetHardwareModel(),
+            SerialNumber = GetSerialNumber(),
+            BiosVersion = GetBiosVersion(),
+            GpuModel = GetGpuModel(),
+            VirtualizationType = GetVirtualizationType(),
+            DomainName = Environment.UserDomainName,
             ActiveUser = Environment.UserName,
             AgentVersion = "1.0.0",
             CustomerToken = customerToken,
@@ -134,19 +141,36 @@ public sealed class SystemInventoryCollector
                 if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
                     continue;
 
-                var ip = nic.GetIPProperties().UnicastAddresses
+                var ipProps = nic.GetIPProperties();
+                var ip = ipProps.UnicastAddresses
                     .FirstOrDefault(a => a.Address.AddressFamily == AddressFamily.InterNetwork)?
                     .Address.ToString() ?? string.Empty;
 
                 if (string.IsNullOrWhiteSpace(ip))
                     continue;
 
+                var gateway = ipProps.GatewayAddresses
+                    .FirstOrDefault(g => g.Address.AddressFamily == AddressFamily.InterNetwork)?
+                    .Address.ToString() ?? "-";
+
+                var dns = string.Join(", ", ipProps.DnsAddresses
+                    .Where(d => d.AddressFamily == AddressFamily.InterNetwork)
+                    .Select(d => d.ToString())
+                    .Take(2));
+
+                var stats = nic.GetIPv4Statistics();
+
                 list.Add(new NetworkInterfaceDto
                 {
                     Name = nic.Name,
                     IpAddress = ip,
                     MacAddress = BitConverter.ToString(nic.GetPhysicalAddress().GetAddressBytes()),
-                    Status = nic.OperationalStatus.ToString()
+                    Status = nic.OperationalStatus.ToString(),
+                    GatewayIp = gateway,
+                    DnsServers = string.IsNullOrWhiteSpace(dns) ? "-" : dns,
+                    LinkSpeedMbps = nic.Speed > 0 ? nic.Speed / 1_000_000 : 0,
+                    BytesSentMb = Math.Round(stats.BytesSent / (1024.0 * 1024.0), 1),
+                    BytesReceivedMb = Math.Round(stats.BytesReceived / (1024.0 * 1024.0), 1)
                 });
             }
         }
@@ -254,6 +278,104 @@ public sealed class SystemInventoryCollector
         if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return "macOS";
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return "Linux";
         return "Unknown OS";
+    }
+
+    private static string GetManufacturer()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return "Apple Inc.";
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var v = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_ComputerSystem).Manufacturer\"").Trim();
+            if (!string.IsNullOrWhiteSpace(v)) return v;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/sys/class/dmi/id/sys_vendor"))
+        {
+            return File.ReadAllText("/sys/class/dmi/id/sys_vendor").Trim();
+        }
+        return "Bilinmiyor";
+    }
+
+    private static string GetHardwareModel()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var m = RunShellCommand("sysctl", "-n hw.model").Trim();
+            if (!string.IsNullOrWhiteSpace(m)) return m;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var m = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_ComputerSystem).Model\"").Trim();
+            if (!string.IsNullOrWhiteSpace(m)) return m;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/sys/class/dmi/id/product_name"))
+        {
+            return File.ReadAllText("/sys/class/dmi/id/product_name").Trim();
+        }
+        return "Bilinmiyor";
+    }
+
+    private static string GetSerialNumber()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var raw = RunShellCommand("ioreg", "-rd1 -c IOPlatformExpertDevice");
+            var line = raw.Split('\n').FirstOrDefault(l => l.Contains("IOPlatformSerialNumber"));
+            if (line is not null)
+            {
+                var parts = line.Split('"');
+                if (parts.Length >= 4) return parts[3].Trim();
+            }
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var s = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_BIOS).SerialNumber\"").Trim();
+            if (!string.IsNullOrWhiteSpace(s)) return s;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/sys/class/dmi/id/product_serial"))
+        {
+            return File.ReadAllText("/sys/class/dmi/id/product_serial").Trim();
+        }
+        return "-";
+    }
+
+    private static string GetBiosVersion()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var b = RunShellCommand("sysctl", "-n kern.osversion").Trim();
+            return string.IsNullOrWhiteSpace(b) ? "Apple EFI" : $"EFI / Build {b}";
+        }
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var b = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion\"").Trim();
+            if (!string.IsNullOrWhiteSpace(b)) return b;
+        }
+        return "-";
+    }
+
+    private static string GetGpuModel()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var raw = RunShellCommand("system_profiler", "SPDisplaysDataType");
+            var line = raw.Split('\n').FirstOrDefault(l => l.Contains("Chipset Model:"));
+            if (line is not null && line.Contains(':')) return line.Split(':')[1].Trim();
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var g = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_VideoController | Select-Object -First 1).Name\"").Trim();
+            if (!string.IsNullOrWhiteSpace(g)) return g;
+        }
+        return "Bilinmiyor";
+    }
+
+    private static string GetVirtualizationType()
+    {
+        var model = GetHardwareModel();
+        if (model.Contains("VMware", StringComparison.OrdinalIgnoreCase)) return "Sanal (VMware)";
+        if (model.Contains("VirtualBox", StringComparison.OrdinalIgnoreCase)) return "Sanal (VirtualBox)";
+        if (model.Contains("Virtual", StringComparison.OrdinalIgnoreCase)) return "Sanal Makine";
+        return "Fiziksel";
     }
 
     private static string GetCpuModel()

@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Sidebar, NavView } from "../components/Sidebar";
 import { ActivityPoint, AgentActivityChart, DonutChart, HorizontalBarList } from "../components/DashboardCharts";
 import { AgentDetailView } from "../components/AgentDetailView";
+import { AlarmsView, SecurityComplianceView } from "../components/AlarmsSecurityView";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
 import {
   AgentsListView,
@@ -407,6 +408,7 @@ export default function ControlPanelPage() {
               onBack={() => setActiveView("agents")}
               onRemoteConnect={triggerRemoteConnect}
               onRefreshInventory={triggerInventoryRefresh}
+              onReload={loadAll}
             />
           )}
 
@@ -424,30 +426,22 @@ export default function ControlPanelPage() {
 
           {activeView === "tickets" && <TicketsView apiBase={API_BASE} tickets={tickets} onReload={loadAll} />}
 
-          {(activeView === "alarms" || activeView === "alarm-rules" || activeView === "security" || activeView === "compliance" || activeView === "cvss" || activeView === "ransomware") && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
-              <div className="card" style={{ padding: 18 }}>
-                <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>Aktif Alarm Kuralları ({alertRules.length})</h2>
-                {alertRules.map((r) => (
-                  <div key={r.id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid #27272a", fontSize: 13 }}>
-                    <span><strong>{r.name}</strong> ({r.ruleType})</span>
-                    <span style={{ color: "#f59e0b" }}>{r.threshold > 0 ? `≥ %${r.threshold}` : r.severity}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="card" style={{ padding: 18 }}>
-                <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>12 Güvenlik Kuralı Bulguları ({securityEvents.length})</h2>
-                {securityEvents.length === 0 ? (
-                  <p style={{ color: "#4ade80", fontSize: 13 }}>✓ Tüm 12 güvenlik kuralı temiz.</p>
-                ) : (
-                  securityEvents.map((ev) => (
-                    <div key={ev.id} style={{ padding: "8px 0", borderBottom: "1px solid #27272a", fontSize: 13 }}>
-                      <strong style={{ color: "#f87171" }}>[{ev.severity}] {ev.hostname}</strong> — {ev.ruleName}: {ev.details}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+          {(activeView === "alarms" || activeView === "alarm-rules") && (
+            <AlarmsView
+              apiBase={API_BASE}
+              alerts={alerts}
+              rules={alertRules}
+              initialTab={activeView === "alarm-rules" ? "rules" : "list"}
+              onReload={loadAll}
+            />
+          )}
+
+          {(activeView === "security" || activeView === "compliance" || activeView === "cvss" || activeView === "ransomware") && (
+            <SecurityComplianceView
+              apiBase={API_BASE}
+              devices={devices}
+              securityEvents={securityEvents}
+            />
           )}
 
           {activeView === "inventory" && <InventoryView apiBase={API_BASE} assets={assets} isTrash={false} onReload={loadAll} />}

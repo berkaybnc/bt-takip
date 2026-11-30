@@ -57,6 +57,15 @@ app.MapGet("/api/devices/{deviceId}", (string deviceId, DeviceStore store) =>
     return device is null ? Results.NotFound() : Results.Ok(device);
 });
 
+app.MapGet("/api/devices/{deviceId}/history", (string deviceId, DeviceStore store) =>
+    Results.Ok(store.GetDeviceHistory(deviceId)));
+
+app.MapPatch("/api/devices/{deviceId}/meta", (string deviceId, DeviceMetaUpdateDto meta, DeviceStore store) =>
+{
+    var updated = store.UpdateDeviceMeta(deviceId, meta);
+    return updated is null ? Results.NotFound() : Results.Ok(updated);
+});
+
 app.MapPost("/api/devices/{deviceId}/refresh", async (
     string deviceId,
     DeviceStore store,

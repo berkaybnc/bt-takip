@@ -25,6 +25,11 @@ public sealed record NetworkInterfaceDto
     public string IpAddress { get; init; } = string.Empty;
     public string MacAddress { get; init; } = string.Empty;
     public string Status { get; init; } = string.Empty;
+    public string GatewayIp { get; init; } = string.Empty;
+    public string DnsServers { get; init; } = string.Empty;
+    public long LinkSpeedMbps { get; init; }
+    public double BytesSentMb { get; init; }
+    public double BytesReceivedMb { get; init; }
 }
 
 public sealed record InstalledSoftwareDto
@@ -46,6 +51,13 @@ public sealed record HardwareInventoryDto
     public string CpuModel { get; init; } = string.Empty;
     public int CpuCores { get; init; }
     public long TotalRamMb { get; init; }
+    public string Manufacturer { get; init; } = string.Empty;
+    public string Model { get; init; } = string.Empty;
+    public string SerialNumber { get; init; } = string.Empty;
+    public string BiosVersion { get; init; } = string.Empty;
+    public string GpuModel { get; init; } = string.Empty;
+    public string VirtualizationType { get; init; } = "Fiziksel";
+    public string DomainName { get; init; } = string.Empty;
     public string ActiveUser { get; init; } = string.Empty;
     public string AgentVersion { get; init; } = "1.0.0";
     public string CustomerToken { get; init; } = string.Empty;
@@ -88,8 +100,28 @@ public sealed record DeviceSummaryDto
     public double DiskUsagePercent { get; init; }
     public long UptimeSeconds { get; init; }
     public string AntivirusStatus { get; init; } = "Unknown";
+    public string FirewallStatus { get; init; } = "Unknown";
+    public string Tag { get; init; } = string.Empty;
+    public string Department { get; init; } = string.Empty;
+    public string Notes { get; init; } = string.Empty;
+    public List<int> OpenPorts { get; init; } = new();
     public DateTime LastSeenUtc { get; init; }
     public HardwareInventoryDto? LatestInventory { get; init; }
+}
+
+public sealed record DeviceMetaUpdateDto
+{
+    public string Tag { get; init; } = string.Empty;
+    public string Department { get; init; } = string.Empty;
+    public string Notes { get; init; } = string.Empty;
+}
+
+public sealed record DeviceTelemetryPointDto
+{
+    public DateTime TimestampUtc { get; init; }
+    public double CpuUsagePercent { get; init; }
+    public double RamUsagePercent { get; init; }
+    public double DiskUsagePercent { get; init; }
 }
 
 public sealed record RemoteSessionRequestDto
