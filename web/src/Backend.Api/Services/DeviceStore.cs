@@ -270,6 +270,18 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         return GetDevice(deviceId);
     }
 
+    public DeviceSummaryDto? AssignCompany(string deviceId, string customerToken)
+    {
+        if (!_devices.TryGetValue(deviceId, out var rec)) return null;
+        rec.CustomerToken = customerToken.Trim();
+        if (rec.LatestInventory is not null)
+        {
+            rec.LatestInventory = rec.LatestInventory with { CustomerToken = rec.CustomerToken };
+        }
+        PersistDevices(force: true);
+        return GetDevice(deviceId);
+    }
+
     public void UpdateAdvancedMonitoring(string connectionId, AdvancedMonitoringSnapshotDto snapshot)
     {
         _connectionToDevice[connectionId] = snapshot.DeviceId;

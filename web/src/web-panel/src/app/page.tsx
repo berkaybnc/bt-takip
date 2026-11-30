@@ -499,6 +499,8 @@ export default function ControlPanelPage() {
               apiBase={API_BASE}
               device={selectedDevice}
               alerts={alerts}
+              isSuperAdmin={isSuperAdmin}
+              orgs={orgs}
               onBack={() => setActiveView("agents")}
               onRemoteConnect={triggerRemoteConnect}
               onRefreshInventory={triggerInventoryRefresh}
@@ -575,7 +577,13 @@ export default function ControlPanelPage() {
       </div>
 
       {showDownloadModal && (
-        <DownloadAgentModal apiBase={API_BASE} isSuperAdmin={isSuperAdmin} orgs={orgs} onClose={() => setShowDownloadModal(false)} />
+        <DownloadAgentModal
+          apiBase={API_BASE}
+          isSuperAdmin={isSuperAdmin}
+          defaultCustomerToken={user.customerToken ?? undefined}
+          orgs={orgs}
+          onClose={() => setShowDownloadModal(false)}
+        />
       )}
     </div>
   );

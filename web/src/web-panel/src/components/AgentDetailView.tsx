@@ -7,7 +7,8 @@ import {
   AlertEvent,
   ComplianceReport,
   DeviceSummary,
-  DeviceTelemetryPoint
+  DeviceTelemetryPoint,
+  Organization
 } from "../types/api";
 
 type AgentTab = "overview" | "system" | "performance" | "network" | "software" | "security" | "assets";
@@ -34,6 +35,8 @@ export function AgentDetailView({
   apiBase,
   device,
   alerts,
+  isSuperAdmin,
+  orgs,
   onBack,
   onRemoteConnect,
   onRefreshInventory,
@@ -42,6 +45,8 @@ export function AgentDetailView({
   apiBase: string;
   device: DeviceSummary;
   alerts: AlertEvent[];
+  isSuperAdmin?: boolean;
+  orgs?: Organization[];
   onBack: () => void;
   onRemoteConnect: (remoteId: string, hostname: string) => void;
   onRefreshInventory: (deviceId: string) => void;
@@ -59,6 +64,25 @@ export function AgentDetailView({
   const [department, setDepartment] = useState(device.department ?? "");
   const [notes, setNotes] = useState(device.notes ?? "");
   const [metaSaved, setMetaSaved] = useState("");
+  const [assignedToken, setAssignedToken] = useState(device.customerToken ?? "");
+  const [companySaved, setCompanySaved] = useState("");
+
+  useEffect(() => {
+    setAssignedToken(device.customerToken ?? "");
+  }, [device.deviceId, device.customerToken]);
+
+  const saveCompany = async () => {
+    const res = await authFetch(`${apiBase}/api/devices/${device.deviceId}/company`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ customerToken: assignedToken })
+    });
+    if (res.ok) {
+      setCompanySaved("Firma atandı");
+      onReload?.();
+      setTimeout(() => setCompanySaved(""), 2500);
+    }
+  };
 
   // Collapsible accordions under System tab
   const [openAcc, setOpenAcc] = useState<Record<string, boolean>>({
@@ -251,6 +275,30 @@ export function AgentDetailView({
               <DetailRow label="Ajan UUID" value={device.deviceId} mono />
               <DetailRow label="Antivirus / Firewall" value={`${device.antivirusStatus} / ${device.firewallStatus ?? "-"}`} />
               <DetailRow label="Son Görülme" value={new Date(device.lastSeenUtc).toLocaleString("tr-TR")} />
+              {isSuperAdmin && orgs && orgs.length > 0 && (
+                <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #26262a" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                    <span style={{ fontSize: 12, color: "#a1a1aa" }}>Bağlı Firma (Süper Admin Ataması)</span>
+                    {companySaved && <span style={{ fontSize: 12, color: "#4ade80" }}>✓ {companySaved}</span>}
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <select
+                      value={assignedToken}
+                      onChange={(e) => setAssignedToken(e.target.value)}
+                      className="input-dark"
+                      style={{ flex: 1 }}
+                    >
+                      <option value="">Atanmamış</option>
+                      {orgs.map((o) => (
+                        <option key={o.id} value={o.customerToken}>
+                          {o.name} ({o.customerToken})
+                        </option>
+                      ))}
+                    </select>
+                    <button onClick={saveCompany} className="btn-accent">Firmaya Ata</button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="card" style={{ padding: 18 }}>

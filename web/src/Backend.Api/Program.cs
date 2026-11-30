@@ -177,6 +177,15 @@ app.MapPatch("/api/devices/{deviceId}/meta", (string deviceId, DeviceMetaUpdateD
     return updated is null ? Results.NotFound() : Results.Ok(updated);
 });
 
+app.MapPatch("/api/devices/{deviceId}/company", (string deviceId, DeviceCompanyAssignDto body, HttpContext ctx, AuthService auth, DeviceStore store) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)) return Results.Forbid();
+    var updated = store.AssignCompany(deviceId, body.CustomerToken ?? string.Empty);
+    return updated is null ? Results.NotFound() : Results.Ok(updated);
+});
+
 app.MapPost("/api/devices/{deviceId}/refresh", async (
     string deviceId,
     HttpContext ctx,
@@ -440,15 +449,59 @@ static string? ResolveReleaseFileName(string platform) => platform switch
     _ => null
 };
 
-app.MapGet("/api/downloads/{platform}", (string platform) =>
+static string ResolvePublicServerUrl(HttpContext ctx)
+{
+    var publicUrl = Environment.GetEnvironmentVariable("PUBLIC_API_URL");
+    if (!string.IsNullOrWhiteSpace(publicUrl)) return publicUrl.Trim();
+    var forwardedHost = ctx.Request.Headers["X-Forwarded-Host"].FirstOrDefault();
+    var forwardedProto = ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? "https";
+    var rawHost = !string.IsNullOrWhiteSpace(forwardedHost) ? forwardedHost : ctx.Request.Host.ToString();
+    return rawHost.Contains("localhost", StringComparison.OrdinalIgnoreCase) ||
+           rawHost.StartsWith("backend", StringComparison.OrdinalIgnoreCase)
+        ? "https://envanter.medicom.net.tr"
+        : $"{forwardedProto}://{rawHost}";
+}
+
+app.MapGet("/api/downloads/{platform}", async (string platform, string? token, HttpContext ctx) =>
 {
     var fileName = ResolveReleaseFileName(platform);
     if (fileName is null) return Results.BadRequest();
     var fullPath = Path.Combine(releasesDir, fileName);
-    if (File.Exists(fullPath))
-        return Results.File(fullPath, "application/octet-stream", fileName);
+    if (!File.Exists(fullPath))
+        return Results.NotFound(new { error = $"'{fileName}' henüz sunucuya yüklenmedi. Süper Admin olarak 'Paket Yükle' ile yükleyebilirsiniz." });
 
-    return Results.NotFound(new { error = $"'{fileName}' henüz sunucuya yüklenmedi. Süper Admin olarak 'Paket Yükle' ile yükleyebilirsiniz." });
+    // If a customer token is provided and this is a .zip package, inject agent-config.json directly inside the ZIP!
+    if (!string.IsNullOrWhiteSpace(token) && fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+    {
+        var tempZip = Path.Combine(Path.GetTempPath(), $"bttakip-{Guid.NewGuid():N}.zip");
+        File.Copy(fullPath, tempZip, overwrite: true);
+        try
+        {
+            var configJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                ServerUrl = ResolvePublicServerUrl(ctx),
+                CustomerToken = token.Trim(),
+                AutoConnect = true
+            }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+
+            using (var archive = System.IO.Compression.ZipFile.Open(tempZip, System.IO.Compression.ZipArchiveMode.Update))
+            {
+                archive.GetEntry("agent-config.json")?.Delete();
+                var entry = archive.CreateEntry("agent-config.json");
+                await using var writer = new StreamWriter(entry.Open(), System.Text.Encoding.UTF8);
+                await writer.WriteAsync(configJson);
+            }
+
+            var bytes = await File.ReadAllBytesAsync(tempZip);
+            return Results.File(bytes, "application/zip", fileName);
+        }
+        finally
+        {
+            try { File.Delete(tempZip); } catch { }
+        }
+    }
+
+    return Results.File(fullPath, "application/octet-stream", fileName);
 });
 
 app.MapPost("/api/downloads/upload/{platform}", async (string platform, HttpContext ctx, AuthService auth) =>
@@ -531,3 +584,5 @@ app.MapGet("/api/downloads/config", (string? token, HttpContext ctx) =>
 app.MapHub<AgentHub>("/hubs/agent");
 
 app.Run("http://0.0.0.0:5100");
+
+public sealed record DeviceCompanyAssignDto(string? CustomerToken);

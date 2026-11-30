@@ -21,18 +21,29 @@ interface ManifestResponse {
 export function DownloadAgentModal({
   apiBase,
   isSuperAdmin,
+  defaultCustomerToken,
   orgs,
   onClose
 }: {
   apiBase: string;
   isSuperAdmin: boolean;
+  defaultCustomerToken?: string;
   orgs: Organization[];
   onClose: () => void;
 }) {
   const [manifest, setManifest] = useState<ManifestResponse | null>(null);
-  const [selectedToken, setSelectedToken] = useState(orgs[0]?.customerToken || "");
+  const [selectedToken, setSelectedToken] = useState(
+    defaultCustomerToken || orgs[0]?.customerToken || ""
+  );
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [uploadMsg, setUploadMsg] = useState("");
+
+  useEffect(() => {
+    if (!selectedToken) {
+      const next = defaultCustomerToken || orgs[0]?.customerToken || "";
+      if (next) setSelectedToken(next);
+    }
+  }, [defaultCustomerToken, orgs, selectedToken]);
 
   const loadManifest = () => {
     fetch(`${apiBase}/api/downloads/manifest`)
@@ -108,19 +119,36 @@ export function DownloadAgentModal({
           <button onClick={onClose} className="btn-dark">✕</button>
         </div>
 
-        {/* Organization Token selector for pre-configured agent-config.json */}
+        {/* Organization Token selector for auto-embedded agent-config.json */}
         <div style={{ marginBottom: 14, padding: 12, background: "#141417", border: "1px solid #27272a", borderRadius: 8 }}>
           <div style={{ fontSize: 12, color: "#a1a1aa", marginBottom: 6 }}>
-            Önceden Yapılandırılmış Ayar Dosyası (<code>agent-config.json</code>)
+            Firma Seçimi — İndirilen ZIP paketinin içine <code>agent-config.json</code> otomatik olarak gömülür
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <input
-              value={selectedToken}
-              onChange={(e) => setSelectedToken(e.target.value)}
-              placeholder="Kurum Token"
-              className="input-dark"
-              style={{ flex: 1 }}
-            />
+            {isSuperAdmin && orgs.length > 0 ? (
+              <select
+                value={selectedToken}
+                onChange={(e) => setSelectedToken(e.target.value)}
+                className="input-dark"
+                style={{ flex: 1 }}
+              >
+                <option value="">-- Firma seçin (Atanmamış) --</option>
+                {orgs.map((o) => (
+                  <option key={o.id} value={o.customerToken}>
+                    {o.name} ({o.customerToken})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                value={selectedToken}
+                onChange={(e) => setSelectedToken(e.target.value)}
+                readOnly={!isSuperAdmin && Boolean(defaultCustomerToken)}
+                placeholder="Kurum Token"
+                className="input-dark"
+                style={{ flex: 1 }}
+              />
+            )}
             <a
               href={`${apiBase}/api/downloads/config?token=${encodeURIComponent(selectedToken)}`}
               className="btn-dark"
@@ -161,7 +189,11 @@ export function DownloadAgentModal({
               </div>
               <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                 {item.available && (
-                  <a href={`${apiBase}${item.downloadUrl}`} className="btn-accent" style={{ textDecoration: "none" }}>
+                  <a
+                    href={`${apiBase}${item.downloadUrl}${selectedToken ? `?token=${encodeURIComponent(selectedToken)}` : ""}`}
+                    className="btn-accent"
+                    style={{ textDecoration: "none" }}
+                  >
                     ⬇ İndir
                   </a>
                 )}
