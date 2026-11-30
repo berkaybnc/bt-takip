@@ -57,6 +57,11 @@ jobs:
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -o dist/${{ matrix.upload_id }}
 
+      - name: Include Windows Service Scripts
+        if: matrix.upload_id == 'win-x64-agent'
+        shell: pwsh
+        run: Copy-Item desktop/scripts/*.bat dist/${{ matrix.upload_id }}/
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

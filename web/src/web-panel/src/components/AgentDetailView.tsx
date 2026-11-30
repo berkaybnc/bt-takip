@@ -198,11 +198,16 @@ export function AgentDetailView({
 
         {/* Live Resource Mini Strip */}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12, marginTop: 16, paddingTop: 14, borderTop: "1px solid #26262a" }}>
-          <ResourceMeter label="CPU Kullanımı" value={device.cpuUsagePercent} color="#3b82f6" sub={`${inv?.cpuCores ?? "-"} çekirdek`} />
-          <ResourceMeter label="Bellek (RAM)" value={device.ramUsagePercent} color="#f59e0b" sub={inv ? `${(inv.totalRamMb / 1024).toFixed(1)} GB toplam` : "-"} />
-          <ResourceMeter label="Disk Doluluğu" value={device.diskUsagePercent} color="#22c55e" sub={`${inv?.disks.length ?? 0} sabit disk`} />
-          <ResourceMeter label="Uyumluluk Skoru" value={compliance?.complianceScore ?? 0} color="#10b981" sub={`${compliance?.cveFindings.length ?? 0} CVE bulgusu`} />
+          <ResourceMeter label="CPU Kullanımı" value={Number.isFinite(device.cpuUsagePercent) ? device.cpuUsagePercent : 0} color="#3b82f6" sub={`${inv?.cpuCores ?? "-"} çekirdek`} />
+          <ResourceMeter label="Bellek (RAM)" value={Number.isFinite(device.ramUsagePercent) ? device.ramUsagePercent : 0} color="#f59e0b" sub={inv && Number.isFinite(inv.totalRamMb) && inv.totalRamMb > 0 ? `${(inv.totalRamMb / 1024).toFixed(1)} GB toplam` : "-"} />
+          <ResourceMeter label="Disk Doluluğu" value={Number.isFinite(device.diskUsagePercent) ? device.diskUsagePercent : 0} color="#22c55e" sub={`${inv?.disks?.length ?? 0} sabit disk`} />
+          <ResourceMeter label="Uyumluluk Skoru" value={Number.isFinite(compliance?.complianceScore) ? compliance!.complianceScore : 0} color="#10b981" sub={`${compliance?.cveFindings?.length ?? 0} CVE bulgusu`} />
         </div>
+        {!device.isOnline && (
+          <div style={{ marginTop: 12, padding: "8px 12px", borderRadius: 8, background: "#1c1917", border: "1px solid #44403c", fontSize: 12, color: "#d6d3d1" }}>
+            💾 Cihaz şu an çevrimdışı — en son kaydedilen donanım, lisans ve yazılım envanteri korunarak görüntüleniyor (Son görülme: <strong>{new Date(device.lastSeenUtc).toLocaleString("tr-TR")}</strong>).
+          </div>
+        )}
       </div>
 
       {/* 7 Tabs Navigation */}
@@ -607,14 +612,15 @@ function AccordionCard({
 }
 
 function ResourceMeter({ label, value, color, sub }: { label: string; value: number; color: string; sub: string }) {
+  const safeVal = Number.isFinite(value) ? value : 0;
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 4 }}>
         <span style={{ color: "#a1a1aa" }}>{label}</span>
-        <strong style={{ color: "#fafafa" }}>{value.toFixed(0)}%</strong>
+        <strong style={{ color: "#fafafa" }}>{safeVal.toFixed(0)}%</strong>
       </div>
       <div style={{ height: 5, background: "#27272a", borderRadius: 999, overflow: "hidden", marginBottom: 4 }}>
-        <div style={{ width: `${Math.min(100, Math.max(0, value))}%`, height: "100%", background: color }} />
+        <div style={{ width: `${Math.min(100, Math.max(0, safeVal))}%`, height: "100%", background: color }} />
       </div>
       <div style={{ fontSize: 11, color: "#71717a" }}>{sub}</div>
     </div>

@@ -355,7 +355,7 @@ public sealed class SystemInventoryCollector
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
             var key = RunShellCommand("powershell",
-                "-NoProfile -Command \"(Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey\"").Trim();
+                "-NoProfile -Command \"$k = (Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey; if (-not $k) { $k = (Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform' -Name BackupProductKeyDefault -ErrorAction SilentlyContinue).BackupProductKeyDefault }; $k\"").Trim();
             return string.IsNullOrWhiteSpace(key) ? "Tespit Edilemedi" : key;
         }
 

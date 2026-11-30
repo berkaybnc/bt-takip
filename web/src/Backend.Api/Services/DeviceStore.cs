@@ -20,16 +20,136 @@ public sealed class DeviceRecord
     public ConcurrentQueue<DeviceTelemetryPointDto> TelemetryHistory { get; } = new();
 }
 
+internal sealed class PersistedDeviceRecord
+{
+    public string DeviceId { get; set; } = string.Empty;
+    public string RemoteId { get; set; } = string.Empty;
+    public string CustomerToken { get; set; } = string.Empty;
+    public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
+    public string Tag { get; set; } = string.Empty;
+    public string Department { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
+    public HardwareInventoryDto? LatestInventory { get; set; }
+    public TelemetrySnapshotDto? LatestTelemetry { get; set; }
+    public AdvancedMonitoringSnapshotDto? LatestMonitoring { get; set; }
+    public List<DeviceTelemetryPointDto> TelemetryHistory { get; set; } = [];
+}
+
 public sealed record ActivityPointDto(DateTime TimestampUtc, int OnlineCount, int TotalCount);
 
 public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService tenants)
 {
+    private const string DevicesFileName = "devices.json";
     private const string TicketsFileName = "tickets.json";
-    private readonly ConcurrentDictionary<string, DeviceRecord> _devices = new();
+    private readonly ConcurrentDictionary<string, DeviceRecord> _devices = LoadPersistedDevices();
     private readonly ConcurrentDictionary<string, string> _connectionToDevice = new();
     private readonly ConcurrentDictionary<string, TicketDto> _tickets = LoadPersistedTickets();
     private readonly ConcurrentQueue<ActivityPointDto> _activityHistory = new();
+    private readonly object _persistLock = new();
     private DateTime _lastActivitySampleUtc = DateTime.MinValue;
+    private DateTime _lastDevicesPersistUtc = DateTime.MinValue;
+
+    private static ConcurrentDictionary<string, DeviceRecord> LoadPersistedDevices()
+    {
+        var dict = new ConcurrentDictionary<string, DeviceRecord>();
+        var saved = PersistentStoreHelper.Load<List<PersistedDeviceRecord>>(DevicesFileName);
+        if (saved is not null)
+        {
+            foreach (var p in saved)
+            {
+                if (string.IsNullOrWhiteSpace(p.DeviceId)) continue;
+                var rec = new DeviceRecord
+                {
+                    DeviceId = p.DeviceId,
+                    RemoteId = p.RemoteId,
+                    CustomerToken = p.CustomerToken,
+                    IsOnline = false,
+                    LastSeenUtc = p.LastSeenUtc,
+                    Tag = p.Tag,
+                    Department = p.Department,
+                    Notes = p.Notes,
+                    LatestInventory = p.LatestInventory,
+                    LatestTelemetry = p.LatestTelemetry,
+                    LatestMonitoring = p.LatestMonitoring
+                };
+                foreach (var pt in p.TelemetryHistory.TakeLast(120))
+                    rec.TelemetryHistory.Enqueue(pt);
+                dict[rec.DeviceId] = rec;
+            }
+        }
+        return dict;
+    }
+
+    private void PersistDevices(bool force = false)
+    {
+        var now = DateTime.UtcNow;
+        if (!force && (now - _lastDevicesPersistUtc).TotalSeconds < 30) return;
+
+        lock (_persistLock)
+        {
+            if (!force && (DateTime.UtcNow - _lastDevicesPersistUtc).TotalSeconds < 30) return;
+            _lastDevicesPersistUtc = DateTime.UtcNow;
+
+            var snapshot = _devices.Values.Select(d => new PersistedDeviceRecord
+            {
+                DeviceId = d.DeviceId,
+                RemoteId = d.RemoteId,
+                CustomerToken = d.CustomerToken,
+                LastSeenUtc = d.LastSeenUtc,
+                Tag = d.Tag,
+                Department = d.Department,
+                Notes = d.Notes,
+                LatestInventory = d.LatestInventory,
+                LatestTelemetry = d.LatestTelemetry,
+                LatestMonitoring = d.LatestMonitoring,
+                TelemetryHistory = d.TelemetryHistory.TakeLast(120).ToList()
+            }).ToList();
+
+            PersistentStoreHelper.Save(DevicesFileName, snapshot);
+        }
+    }
+
+    private static bool IsPlaceholder(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        var v = value.Trim();
+        return v is "-" or "N/A" or "NaN" or "Unknown" or "Unknown OS" or "Bilinmiyor" or "Tespit Edilemedi";
+    }
+
+    private static string KeepBest(string? incoming, string? existing) =>
+        !IsPlaceholder(incoming) ? incoming!.Trim() : (!IsPlaceholder(existing) ? existing!.Trim() : (incoming ?? existing ?? string.Empty));
+
+    private static HardwareInventoryDto MergeInventory(HardwareInventoryDto? existing, HardwareInventoryDto incoming)
+    {
+        if (existing is null) return incoming;
+        return new HardwareInventoryDto
+        {
+            DeviceId = incoming.DeviceId,
+            RemoteId = KeepBest(incoming.RemoteId, existing.RemoteId),
+            Hostname = KeepBest(incoming.Hostname, existing.Hostname),
+            OsName = KeepBest(incoming.OsName, existing.OsName),
+            OsVersion = KeepBest(incoming.OsVersion, existing.OsVersion),
+            OsProductKey = KeepBest(incoming.OsProductKey, existing.OsProductKey),
+            Architecture = KeepBest(incoming.Architecture, existing.Architecture),
+            CpuModel = KeepBest(incoming.CpuModel, existing.CpuModel),
+            CpuCores = incoming.CpuCores > 0 ? incoming.CpuCores : existing.CpuCores,
+            TotalRamMb = incoming.TotalRamMb > 0 ? incoming.TotalRamMb : existing.TotalRamMb,
+            Manufacturer = KeepBest(incoming.Manufacturer, existing.Manufacturer),
+            Model = KeepBest(incoming.Model, existing.Model),
+            SerialNumber = KeepBest(incoming.SerialNumber, existing.SerialNumber),
+            BiosVersion = KeepBest(incoming.BiosVersion, existing.BiosVersion),
+            GpuModel = KeepBest(incoming.GpuModel, existing.GpuModel),
+            VirtualizationType = KeepBest(incoming.VirtualizationType, existing.VirtualizationType),
+            DomainName = KeepBest(incoming.DomainName, existing.DomainName),
+            ActiveUser = KeepBest(incoming.ActiveUser, existing.ActiveUser),
+            AgentVersion = KeepBest(incoming.AgentVersion, existing.AgentVersion),
+            CustomerToken = !string.IsNullOrWhiteSpace(incoming.CustomerToken) ? incoming.CustomerToken : existing.CustomerToken,
+            Disks = incoming.Disks.Count > 0 ? incoming.Disks : existing.Disks,
+            NetworkInterfaces = incoming.NetworkInterfaces.Count > 0 ? incoming.NetworkInterfaces : existing.NetworkInterfaces,
+            InstalledSoftware = incoming.InstalledSoftware.Count > 0 ? incoming.InstalledSoftware : existing.InstalledSoftware,
+            CollectedAtUtc = incoming.CollectedAtUtc
+        };
+    }
 
     private static ConcurrentDictionary<string, TicketDto> LoadPersistedTickets()
     {
@@ -77,17 +197,18 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
             {
                 previousInventory = existing.LatestInventory;
                 existing.ConnectionId = connectionId;
-                existing.RemoteId = string.IsNullOrWhiteSpace(inventory.RemoteId) ? existing.RemoteId : inventory.RemoteId;
+                existing.RemoteId = KeepBest(inventory.RemoteId, existing.RemoteId);
                 if (!string.IsNullOrWhiteSpace(inventory.CustomerToken))
                     existing.CustomerToken = inventory.CustomerToken;
                 existing.IsOnline = true;
                 existing.LastSeenUtc = DateTime.UtcNow;
-                existing.LatestInventory = inventory;
+                existing.LatestInventory = MergeInventory(existing.LatestInventory, inventory);
                 return existing;
             });
 
-        alertEngine.EvaluateInventoryDiff(previousInventory, inventory);
+        alertEngine.EvaluateInventoryDiff(previousInventory, record.LatestInventory ?? inventory);
         RecordActivitySample();
+        PersistDevices(force: true);
         return record;
     }
 
@@ -109,11 +230,15 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
             (_, existing) =>
             {
                 existing.ConnectionId = connectionId;
-                if (!string.IsNullOrWhiteSpace(telemetry.RemoteId))
-                    existing.RemoteId = telemetry.RemoteId;
+                existing.RemoteId = KeepBest(telemetry.RemoteId, existing.RemoteId);
                 existing.IsOnline = true;
                 existing.LastSeenUtc = DateTime.UtcNow;
-                existing.LatestTelemetry = telemetry;
+                existing.LatestTelemetry = telemetry with
+                {
+                    AntivirusStatus = KeepBest(telemetry.AntivirusStatus, existing.LatestTelemetry?.AntivirusStatus),
+                    FirewallStatus = KeepBest(telemetry.FirewallStatus, existing.LatestTelemetry?.FirewallStatus),
+                    ActiveUser = KeepBest(telemetry.ActiveUser, existing.LatestTelemetry?.ActiveUser)
+                };
                 return existing;
             });
 
@@ -128,6 +253,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
 
         alertEngine.EvaluateTelemetry(telemetry);
         RecordActivitySample();
+        PersistDevices(force: false);
         return record;
     }
 
@@ -140,6 +266,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         rec.Tag = meta.Tag.Trim();
         rec.Department = meta.Department.Trim();
         rec.Notes = meta.Notes.Trim();
+        PersistDevices(force: true);
         return GetDevice(deviceId);
     }
 
@@ -169,6 +296,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         {
             alertEngine.RecordSecurityEvents(snapshot.SecurityEvents);
         }
+        PersistDevices(force: false);
     }
 
     public AdvancedMonitoringSnapshotDto? GetDeviceMonitoring(string deviceId) =>
@@ -181,6 +309,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         {
             record.IsOnline = false;
             record.LastSeenUtc = DateTime.UtcNow;
+            PersistDevices(force: true);
         }
     }
 
