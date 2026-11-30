@@ -38,9 +38,9 @@ jobs:
             archive: ITPlatform-Agent-osx-x64.zip
           - os: ubuntu-latest
             rid: linux-x64
-            project: desktop/src/Desktop.App/Desktop.App.csproj
+            project: desktop/src/Agent.Service/Agent.Service.csproj
             upload_id: linux-x64
-            archive: ITPlatform-Desktop-linux-x64.tar.gz
+            archive: ITPlatform-Agent-linux-x64.zip
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -77,9 +77,12 @@ jobs:
         if: runner.os == 'macOS'
         run: (cd dist/${{ matrix.upload_id }} && zip -r "../../${{ matrix.archive }}" .)
 
-      - name: Package (Linux)
+      - name: Include Linux Service Scripts & Package
         if: runner.os == 'Linux'
-        run: tar -czf "${{ matrix.archive }}" -C "dist/${{ matrix.upload_id }}" .
+        run: |
+          cp desktop/scripts/*.sh dist/${{ matrix.upload_id }}/
+          chmod +x dist/${{ matrix.upload_id }}/*.sh dist/${{ matrix.upload_id }}/Agent.Service
+          (cd dist/${{ matrix.upload_id }} && zip -r "../../${{ matrix.archive }}" .)
 
       - name: Auto-Upload Package to Coolify Server (2MB chunks)
         if: ${{ secrets.DEPLOY_UPLOAD_KEY != '' }}
