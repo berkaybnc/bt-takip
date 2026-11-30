@@ -6,6 +6,7 @@ import { ActivityPoint, AgentActivityChart, DonutChart, HorizontalBarList } from
 import { AgentDetailView } from "../components/AgentDetailView";
 import { AgentSettingsView } from "../components/AgentSettingsView";
 import { AgentsMapView } from "../components/AgentsMapView";
+import { PerformanceView } from "../components/PerformanceView";
 import { AlarmsView, SecurityComplianceView } from "../components/AlarmsSecurityView";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
 import { LoginView } from "../components/LoginView";
@@ -493,6 +494,7 @@ export default function ControlPanelPage() {
               onSelectAgent={openAgentDetail}
               onRemoteConnect={triggerRemoteConnect}
               onRefreshInventory={triggerInventoryRefresh}
+              onOpenInstaller={() => setShowDownloadModal(true)}
             />
           )}
 
@@ -511,15 +513,13 @@ export default function ControlPanelPage() {
           )}
 
           {activeView === "performance" && (
-            <div style={{ display: "grid", gap: 14 }}>
-              <h1 style={{ margin: 0, fontSize: 22 }}>Performans ({devices.length} cihaz izleniyor)</h1>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14 }}>
-                <KpiCard title="Ortalama CPU" value={`${avgCpu}%`} sub="Anlık ortalama" icon="⚙" iconBg="#172554" iconColor="#60a5fa" progress={avgCpu} progressColor="#3b82f6" />
-                <KpiCard title="Ortalama RAM" value={`${avgRam}%`} sub="Anlık ortalama" icon="▤" iconBg="#3b0764" iconColor="#c084fc" progress={avgRam} progressColor="#f59e0b" />
-                <KpiCard title="Ortalama Disk" value={`${avgDisk}%`} sub="Anlık ortalama" icon="⛁" iconBg="#431407" iconColor="#fb923c" progress={avgDisk} progressColor="#22c55e" />
-              </div>
-              <AgentsListView devices={devices} searchText={searchText} onSelectAgent={openAgentDetail} onRemoteConnect={triggerRemoteConnect} onRefreshInventory={triggerInventoryRefresh} />
-            </div>
+            <PerformanceView
+              apiBase={API_BASE}
+              devices={devices}
+              isSuperAdmin={isSuperAdmin}
+              companyFilter={companyFilter}
+              onSelectAgent={openAgentDetail}
+            />
           )}
 
           {(activeView === "tickets" || activeView === "tickets-create" || activeView === "tickets-history" || activeView === "ticket-contacts") && (

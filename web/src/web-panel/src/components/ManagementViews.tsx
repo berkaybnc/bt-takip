@@ -12,92 +12,221 @@ import {
   WarrantyRecord
 } from "../types/api";
 
+function formatRelativeTime(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return `${diffSec}sn önce`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}dk önce`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}s önce`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 14) return `${diffDay}g önce`;
+  return new Date(iso).toLocaleDateString("tr-TR");
+}
+
 export function AgentsListView({
   devices,
   searchText,
   onSelectAgent,
   onRemoteConnect,
-  onRefreshInventory
+  onRefreshInventory,
+  onOpenInstaller
 }: {
   devices: DeviceSummary[];
   searchText: string;
   onSelectAgent: (d: DeviceSummary) => void;
   onRemoteConnect: (remoteId: string, hostname: string) => void;
   onRefreshInventory: (deviceId: string) => void;
+  onOpenInstaller?: () => void;
 }) {
-  const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline" | "critical">("all");
   const [platformFilter, setPlatformFilter] = useState<string>("all");
+  const [deptFilter, setDeptFilter] = useState<string>("all");
+  const [versionFilter, setVersionFilter] = useState<string>("all");
+  const [localSearch, setLocalSearch] = useState<string>("");
+  const [showInactive, setShowInactive] = useState<boolean>(true);
 
+  const total = devices.length;
   const online = devices.filter((d) => d.isOnline).length;
-  const offline = devices.length - online;
-  const critical = devices.filter((d) => d.cpuUsagePercent >= 90 || d.ramUsagePercent >= 90 || d.diskUsagePercent >= 90).length;
+  const offline = total - online;
+  const critical = devices.filter((d) => d.cpuUsagePercent >= 85 || d.ramUsagePercent >= 85 || d.diskUsagePercent >= 85).length;
+  const pct = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
+
+  const effectiveSearch = (localSearch || searchText).trim().toLowerCase();
 
   const filtered = devices.filter((d) => {
+    if (!showInactive && !d.isOnline) return false;
     if (statusFilter === "online" && !d.isOnline) return false;
     if (statusFilter === "offline" && d.isOnline) return false;
+    if (statusFilter === "critical" && !(d.cpuUsagePercent >= 85 || d.ramUsagePercent >= 85 || d.diskUsagePercent >= 85)) return false;
     if (platformFilter !== "all" && d.osName !== platformFilter) return false;
-    if (searchText.trim()) {
-      const q = searchText.toLowerCase();
-      return (
-        d.hostname.toLowerCase().includes(q) ||
-        d.activeUser.toLowerCase().includes(q) ||
-        d.remoteId.toLowerCase().includes(q)
-      );
+    if (deptFilter !== "all" && (d.department || "-") !== deptFilter) return false;
+    if (versionFilter !== "all" && d.agentVersion !== versionFilter) return false;
+    if (effectiveSearch) {
+      const hay = `${d.hostname} ${d.activeUser} ${d.remoteId} ${d.companyName ?? ""} ${d.department ?? ""} ${d.tag ?? ""} ${d.latestInventory?.serialNumber ?? ""}`.toLowerCase();
+      if (!hay.includes(effectiveSearch)) return false;
     }
     return true;
   });
 
-  const platforms = [...new Set(devices.map((d) => d.osName))];
+  const platforms = [...new Set(devices.map((d) => d.osName).filter(Boolean))];
+  const departments = [...new Set(devices.map((d) => d.department).filter(Boolean))] as string[];
+  const versions = [...new Set(devices.map((d) => d.agentVersion).filter(Boolean))];
 
   return (
     <div>
-      <div style={{ marginBottom: 16 }}>
-        <div style={{ fontSize: 11, color: "#71717a" }}>Kontrol Paneli / Ajanlar</div>
-        <h1 style={{ margin: "4px 0 2px", fontSize: 22 }}>Ajanlar</h1>
-        <div style={{ fontSize: 12, color: "#a1a1aa" }}>Tüm ajanları yönetin ve izleyin</div>
+      {/* Header Row */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
+        <div>
+          <div style={{ fontSize: 11, color: "#71717a" }}>Ajanlar</div>
+          <h1 style={{ margin: "2px 0", fontSize: 22, fontWeight: 700, color: "#fafafa" }}>Ajanlar</h1>
+          <div style={{ fontSize: 12, color: "#a1a1aa" }}>Tüm ajanları yönetin ve izleyin</div>
+        </div>
+        {onOpenInstaller && (
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              onClick={onOpenInstaller}
+              style={{
+                background: "rgba(37, 99, 235, 0.18)",
+                border: "1px solid rgba(59, 130, 246, 0.45)",
+                color: "#93c5fd",
+                padding: "7px 12px",
+                borderRadius: 7,
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer"
+              }}
+            >
+              ⬇ Agent Installer <span style={{ opacity: 0.75, fontFamily: "monospace" }}>v1.1.0</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* 5 KPI Cards */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 12, marginBottom: 16 }}>
-        <MiniKpi label="Ajanlar" value={`${devices.length}`} />
-        <MiniKpi label="Çevrimiçi" value={`${online}`} color="#4ade80" />
-        <MiniKpi label="Çevrimdışı" value={`${offline}`} color="#f87171" />
-        <MiniKpi label="Kritik" value={`${critical}`} color="#f59e0b" />
-        <MiniKpi label="Kayıtlı" value={`${devices.length}`} color="#60a5fa" />
+      {/* 5 Clickable Stat Cards */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 12, marginBottom: 14 }}>
+        <StatFilterCard
+          active={statusFilter === "all"}
+          icon="🖥"
+          iconColor="#60a5fa"
+          value={total}
+          label="Ajanlar"
+          sub={`${total} toplam`}
+          onClick={() => setStatusFilter("all")}
+        />
+        <StatFilterCard
+          active={statusFilter === "online"}
+          icon="✓"
+          iconColor="#4ade80"
+          value={online}
+          label="Çevrimiçi"
+          sub={`${pct(online)}% • ${online}/${total}`}
+          onClick={() => setStatusFilter(statusFilter === "online" ? "all" : "online")}
+        />
+        <StatFilterCard
+          active={statusFilter === "offline"}
+          icon="✕"
+          iconColor="#a1a1aa"
+          value={offline}
+          label="Çevrimdışı"
+          sub={`${pct(offline)}% • ${offline}/${total}`}
+          onClick={() => setStatusFilter(statusFilter === "offline" ? "all" : "offline")}
+        />
+        <StatFilterCard
+          active={statusFilter === "critical"}
+          icon="▲"
+          iconColor="#f87171"
+          value={critical}
+          label="Kritik"
+          sub={`${pct(critical)}% • ${critical}/${total}`}
+          onClick={() => setStatusFilter(statusFilter === "critical" ? "all" : "critical")}
+        />
+        <StatFilterCard
+          active={false}
+          icon="🛡"
+          iconColor="#c084fc"
+          value={total}
+          label="Lisanslı"
+          sub={`${total > 0 ? 100 : 0}% • ${total}/${total}`}
+          onClick={() => setStatusFilter("all")}
+        />
       </div>
 
-      {/* Filters */}
-      <div className="card" style={{ padding: 14, marginBottom: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as "all" | "online" | "offline")} className="input-dark">
-          <option value="all">Tüm Durumlar</option>
-          <option value="online">Çevrimiçi</option>
-          <option value="offline">Çevrimdışı</option>
-        </select>
-        <select value={platformFilter} onChange={(e) => setPlatformFilter(e.target.value)} className="input-dark">
-          <option value="all">Tüm Platformlar</option>
-          {platforms.map((p) => (
-            <option key={p} value={p}>{p}</option>
-          ))}
-        </select>
+      {/* Filter Toolbar */}
+      <div
+        className="card"
+        style={{
+          padding: "10px 14px",
+          marginBottom: 14,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 10,
+          flexWrap: "wrap"
+        }}
+      >
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input
+            value={localSearch}
+            onChange={(e) => setLocalSearch(e.target.value)}
+            placeholder="Hostname, kullanıcı, IP, SN..."
+            className="input-dark"
+            style={{ width: 210 }}
+          />
+          <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="input-dark">
+            <option value="all">Tüm Departmanlar</option>
+            {departments.map((dep) => (
+              <option key={dep} value={dep}>{dep}</option>
+            ))}
+          </select>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as "all" | "online" | "offline" | "critical")} className="input-dark">
+            <option value="all">Tüm Durumlar</option>
+            <option value="online">Çevrimiçi</option>
+            <option value="offline">Çevrimdışı</option>
+            <option value="critical">Kritik</option>
+          </select>
+          <select value={versionFilter} onChange={(e) => setVersionFilter(e.target.value)} className="input-dark">
+            <option value="all">Tüm Versiyonlar</option>
+            {versions.map((v) => (
+              <option key={v} value={v}>v{v}</option>
+            ))}
+          </select>
+          <select value={platformFilter} onChange={(e) => setPlatformFilter(e.target.value)} className="input-dark">
+            <option value="all">Tüm Platformlar</option>
+            {platforms.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </select>
+        </div>
+
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#a1a1aa", cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={showInactive}
+            onChange={(e) => setShowInactive(e.target.checked)}
+            style={{ accentColor: "#3b82f6" }}
+          />
+          İnaktifleri Göster
+        </label>
       </div>
 
-      {/* Table */}
+      {/* Rich Agent Table */}
       <div className="card" style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
           <thead>
-            <tr style={{ textAlign: "left", borderBottom: "1px solid #2a2a2e", color: "#71717a" }}>
-              <th style={{ padding: 11 }}>Durum</th>
-              <th style={{ padding: 11 }}>Ajan</th>
-              <th style={{ padding: 11 }}>Firma</th>
-              <th style={{ padding: 11 }}>Kullanıcı</th>
-              <th style={{ padding: 11 }}>Platform</th>
-              <th style={{ padding: 11 }}>Versiyon</th>
-              <th style={{ padding: 11 }}>Desk ID</th>
-              <th style={{ padding: 11 }}>CPU</th>
-              <th style={{ padding: 11 }}>Bellek</th>
-              <th style={{ padding: 11 }}>Disk</th>
-              <th style={{ padding: 11 }}>Son Görülme</th>
-              <th style={{ padding: 11 }}>İşlemler</th>
+            <tr style={{ textAlign: "left", borderBottom: "1px solid #2a2a2e", color: "#71717a", fontSize: 11.5 }}>
+              <th style={{ padding: "10px 10px" }}>Durum</th>
+              <th style={{ padding: "10px 8px" }}>Lisans</th>
+              <th style={{ padding: "10px 10px" }}>Ajan</th>
+              <th style={{ padding: "10px 10px" }}>Organizasyon</th>
+              <th style={{ padding: "10px 8px" }}>Versiyon</th>
+              <th style={{ padding: "10px 8px" }}>Platform</th>
+              <th style={{ padding: "10px 10px" }}>RustDesk</th>
+              <th style={{ padding: "10px 10px", minWidth: 96 }}>CPU Kullanımı %</th>
+              <th style={{ padding: "10px 10px", minWidth: 96 }}>Bellek %</th>
+              <th style={{ padding: "10px 10px", minWidth: 118 }}>Disk %</th>
+              <th style={{ padding: "10px 10px" }}>Son Görülme</th>
+              <th style={{ padding: "10px 10px", textAlign: "right" }}>İşlemler</th>
             </tr>
           </thead>
           <tbody>
@@ -108,40 +237,180 @@ export function AgentsListView({
                 </td>
               </tr>
             ) : (
-              filtered.map((d) => (
-                <tr key={d.deviceId} style={{ borderBottom: "1px solid #242429" }}>
-                  <td style={{ padding: 11 }}>
-                    <span style={{ color: d.isOnline ? "#4ade80" : "#f87171", fontWeight: 600 }}>
-                      ● {d.isOnline ? "Çevrimiçi" : "Çevrimdışı"}
-                    </span>
-                  </td>
-                  <td style={{ padding: 11 }}>
-                    <button
-                      onClick={() => onSelectAgent(d)}
-                      style={{ background: "none", border: "none", color: "#fafafa", fontWeight: 600, cursor: "pointer", padding: 0, textDecoration: "underline" }}
-                    >
-                      {d.hostname}
-                    </button>
-                  </td>
-                  <td style={{ padding: 11, color: "#f97316", fontSize: 12, fontWeight: 600 }}>{d.companyName || "-"}</td>
-                  <td style={{ padding: 11, color: "#a1a1aa" }}>{d.activeUser}</td>
-                  <td style={{ padding: 11 }}>{d.osName}</td>
-                  <td style={{ padding: 11, color: "#a1a1aa" }}>v{d.agentVersion}</td>
-                  <td style={{ padding: 11, fontFamily: "monospace", color: "#60a5fa" }}>{d.remoteId}</td>
-                  <td style={{ padding: 11 }}>{d.cpuUsagePercent.toFixed(1)}%</td>
-                  <td style={{ padding: 11 }}>{d.ramUsagePercent.toFixed(1)}%</td>
-                  <td style={{ padding: 11 }}>{d.diskUsagePercent.toFixed(1)}%</td>
-                  <td style={{ padding: 11, fontSize: 12, color: "#71717a" }}>{new Date(d.lastSeenUtc).toLocaleTimeString("tr-TR")}</td>
-                  <td style={{ padding: 11, display: "flex", gap: 6 }}>
-                    <button onClick={() => onSelectAgent(d)} className="btn-dark">Detay</button>
-                    <button onClick={() => onRemoteConnect(d.remoteId, d.hostname)} className="btn-accent">RustDesk</button>
-                    <button onClick={() => onRefreshInventory(d.deviceId)} className="btn-dark" title="Envanteri Yenile">↻</button>
-                  </td>
-                </tr>
-              ))
+              filtered.map((d) => {
+                const totalDiskGb = Math.round(
+                  (d.latestInventory?.disks ?? []).reduce((sum, dk) => sum + (Number.isFinite(dk.totalGb) ? dk.totalGb : 0), 0)
+                );
+                const cpu = Number.isFinite(d.cpuUsagePercent) ? d.cpuUsagePercent : 0;
+                const ram = Number.isFinite(d.ramUsagePercent) ? d.ramUsagePercent : 0;
+                const disk = Number.isFinite(d.diskUsagePercent) ? d.diskUsagePercent : 0;
+                const isUnassigned = !d.customerToken || d.companyName === "Atanmamış";
+
+                return (
+                  <tr key={d.deviceId} style={{ borderBottom: "1px solid #242429" }}>
+                    <td style={{ padding: "10px 10px", whiteSpace: "nowrap" }}>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          padding: "3px 8px",
+                          borderRadius: 999,
+                          background: d.isOnline ? "rgba(20, 83, 45, 0.55)" : "rgba(69, 10, 10, 0.45)",
+                          color: d.isOnline ? "#4ade80" : "#f59e0b"
+                        }}
+                      >
+                        {d.isOnline ? "● Çevrimiçi" : "○ Çevrimdışı"}
+                      </span>
+                    </td>
+                    <td style={{ padding: "10px 8px", textAlign: "center" }}>
+                      <span title="Lisanslı Ajan" style={{ color: "#4ade80", fontSize: 13 }}>🛡</span>
+                    </td>
+                    <td style={{ padding: "10px 10px" }}>
+                      <button
+                        onClick={() => onSelectAgent(d)}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: "#fafafa",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          padding: 0,
+                          fontSize: 13
+                        }}
+                      >
+                        {d.hostname}
+                      </button>
+                      <div style={{ fontSize: 11, color: "#71717a", marginTop: 1 }}>
+                        {d.activeUser}
+                        {d.tag ? ` • 🏷 ${d.tag}` : ""}
+                      </div>
+                    </td>
+                    <td style={{ padding: "10px 10px", whiteSpace: "nowrap" }}>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: isUnassigned ? "#f59e0b" : "#d4d4d8",
+                          fontWeight: isUnassigned ? 600 : 500
+                        }}
+                      >
+                        🏢 {d.companyName || "Atanmamış"}
+                      </span>
+                    </td>
+                    <td style={{ padding: "10px 8px", fontFamily: "monospace", color: "#60a5fa", fontSize: 12 }}>
+                      {d.agentVersion}
+                    </td>
+                    <td style={{ padding: "10px 8px", color: "#d4d4d8", whiteSpace: "nowrap" }}>
+                      {d.osName === "Windows" ? "⊞ Win" : d.osName === "macOS" ? " Mac" : "🐧 Linux"}
+                    </td>
+                    <td style={{ padding: "10px 10px", whiteSpace: "nowrap" }}>
+                      <button
+                        onClick={() => onRemoteConnect(d.remoteId, d.hostname)}
+                        title="RustDesk ile bağlan"
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          color: d.isOnline ? "#4ade80" : "#a1a1aa",
+                          fontFamily: "monospace",
+                          fontSize: 12,
+                          cursor: "pointer",
+                          padding: 0,
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 5
+                        }}
+                      >
+                        <span style={{ color: d.isOnline ? "#22c55e" : "#71717a" }}>●</span>
+                        <span style={{ color: "#e4e4e7" }}>{d.remoteId}</span>
+                        <span style={{ color: "#60a5fa", fontSize: 11 }}>↗</span>
+                      </button>
+                    </td>
+                    <td style={{ padding: "10px 10px" }}>
+                      <InlineBar value={cpu} color={cpu >= 85 ? "#ef4444" : "#3b82f6"} />
+                    </td>
+                    <td style={{ padding: "10px 10px" }}>
+                      <InlineBar value={ram} color={ram >= 85 ? "#ef4444" : "#f59e0b"} />
+                    </td>
+                    <td style={{ padding: "10px 10px" }}>
+                      <InlineBar
+                        value={disk}
+                        color={disk >= 85 ? "#ef4444" : "#22c55e"}
+                        extra={totalDiskGb > 0 ? `${totalDiskGb} GB` : undefined}
+                      />
+                    </td>
+                    <td style={{ padding: "10px 10px", fontSize: 11.5, color: "#a1a1aa", whiteSpace: "nowrap" }}>
+                      {formatRelativeTime(d.lastSeenUtc)}
+                    </td>
+                    <td style={{ padding: "10px 10px", textAlign: "right", whiteSpace: "nowrap" }}>
+                      <div style={{ display: "inline-flex", gap: 5 }}>
+                        <button onClick={() => onSelectAgent(d)} className="btn-dark" style={{ padding: "4px 8px", fontSize: 11.5 }}>
+                          Detay
+                        </button>
+                        <button onClick={() => onRefreshInventory(d.deviceId)} className="btn-dark" style={{ padding: "4px 7px", fontSize: 11.5 }} title="Envanteri Yenile">
+                          ↻
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
+        <div style={{ padding: "8px 12px", borderTop: "1px solid #242429", fontSize: 11.5, color: "#71717a" }}>
+          {filtered.length > 0 ? `1–${filtered.length} / ${total} ajan gösteriliyor` : `0 / ${total} ajan`}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatFilterCard({
+  active,
+  icon,
+  iconColor,
+  value,
+  label,
+  sub,
+  onClick
+}: {
+  active: boolean;
+  icon: string;
+  iconColor: string;
+  value: number;
+  label: string;
+  sub: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="card"
+      style={{
+        padding: "14px 12px",
+        textAlign: "center",
+        cursor: "pointer",
+        border: active ? "1px solid #2563eb" : "1px solid #26262a",
+        background: active ? "rgba(30, 58, 138, 0.14)" : "#18181b"
+      }}
+    >
+      <div style={{ fontSize: 15, color: iconColor, marginBottom: 4 }}>{icon}</div>
+      <div style={{ fontSize: 20, fontWeight: 700, color: "#fafafa", lineHeight: 1.1 }}>{value}</div>
+      <div style={{ fontSize: 12, color: "#d4d4d8", marginTop: 3 }}>{label}</div>
+      <div style={{ fontSize: 10.5, color: "#71717a", marginTop: 2 }}>{sub}</div>
+    </button>
+  );
+}
+
+function InlineBar({ value, color, extra }: { value: number; color: string; extra?: string }) {
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 3 }}>
+        <span style={{ color: "#e4e4e7", fontWeight: 600 }}>{Math.round(value)}%</span>
+        {extra && <span style={{ color: "#71717a" }}>{extra}</span>}
+      </div>
+      <div style={{ height: 4, background: "#27272a", borderRadius: 999, overflow: "hidden" }}>
+        <div style={{ width: `${Math.min(100, Math.max(0, value))}%`, height: "100%", background: color }} />
       </div>
     </div>
   );

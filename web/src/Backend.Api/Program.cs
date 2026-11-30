@@ -161,6 +161,94 @@ app.MapGet("/api/devices/{deviceId}/history", (string deviceId, HttpContext ctx,
     return Results.Ok(store.GetDeviceHistory(deviceId));
 });
 
+app.MapGet("/api/performance/overview", (HttpContext ctx, string? customerToken, int? hours, AuthService auth, DeviceStore store) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+
+    var windowHours = hours is > 0 and <= 168 ? hours.Value : 24;
+    var cutoff = DateTime.UtcNow.AddHours(-windowHours);
+    var devices = store.GetDeviceSummaries(scope);
+
+    var series = devices.Select(d =>
+    {
+        var rawHist = store.GetDeviceHistory(d.DeviceId);
+        var filtered = rawHist.Where(p => p.TimestampUtc >= cutoff).ToList();
+        if (filtered.Count == 0 && rawHist.Count > 0) filtered = rawHist.TakeLast(20).ToList();
+
+        var activeNic = d.LatestInventory?.NetworkInterfaces
+            .FirstOrDefault(n => string.Equals(n.Status, "Up", StringComparison.OrdinalIgnoreCase) && !n.IpAddress.StartsWith("169.254."))
+            ?? d.LatestInventory?.NetworkInterfaces.FirstOrDefault();
+        var totalTrafficMb = activeNic is not null ? activeNic.BytesSentMb + activeNic.BytesReceivedMb : 0;
+        var approxMbps = d.UptimeSeconds > 0 && totalTrafficMb > 0
+            ? Math.Round((totalTrafficMb * 8.0) / Math.Max(60, d.UptimeSeconds), 2)
+            : 0;
+
+        var points = filtered.Count > 0
+            ? filtered.Select(p => new
+            {
+                p.TimestampUtc,
+                p.CpuUsagePercent,
+                p.RamUsagePercent,
+                p.DiskUsagePercent,
+                NetworkMbps = approxMbps
+            }).ToList()
+            : new[]
+            {
+                new
+                {
+                    TimestampUtc = d.LastSeenUtc,
+                    d.CpuUsagePercent,
+                    d.RamUsagePercent,
+                    d.DiskUsagePercent,
+                    NetworkMbps = approxMbps
+                }
+            }.ToList();
+
+        return new
+        {
+            d.DeviceId,
+            d.Hostname,
+            d.IsOnline,
+            NetworkMbps = approxMbps,
+            Points = points
+        };
+    }).ToList();
+
+    var topProcesses = devices
+        .SelectMany(d => (store.GetDeviceMonitoring(d.DeviceId)?.TopProcesses ?? [])
+            .Select(p => new
+            {
+                d.DeviceId,
+                d.Hostname,
+                p.Pid,
+                p.Name,
+                CpuPercent = 0.0,
+                p.MemoryMb,
+                p.Status
+            }))
+        .OrderByDescending(p => p.MemoryMb)
+        .Take(30)
+        .ToList();
+
+    var avgCpu = devices.Count > 0 ? Math.Round(devices.Average(d => d.CpuUsagePercent), 1) : 0;
+    var avgRam = devices.Count > 0 ? Math.Round(devices.Average(d => d.RamUsagePercent), 1) : 0;
+    var avgDisk = devices.Count > 0 ? Math.Round(devices.Average(d => d.DiskUsagePercent), 1) : 0;
+    var avgNetworkMbps = series.Count > 0 ? Math.Round(series.Average(s => s.NetworkMbps), 2) : 0;
+
+    return Results.Ok(new
+    {
+        windowHours,
+        deviceCount = devices.Count,
+        avgCpu,
+        avgRam,
+        avgDisk,
+        avgNetworkMbps,
+        series,
+        topProcesses
+    });
+});
+
 app.MapGet("/api/devices/{deviceId}/monitoring", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store) =>
 {
     var (user, scope) = ResolveScope(ctx, auth);
