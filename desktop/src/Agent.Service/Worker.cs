@@ -46,6 +46,13 @@ public sealed class Worker(
             logger.LogWarning("Could not parse agent-config.json: {Message}", ex.Message);
         }
 
+        if (serverUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase) ||
+            serverUrl.Contains("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+            serverUrl.Contains("://backend", StringComparison.OrdinalIgnoreCase))
+        {
+            serverUrl = "https://envanter.medicom.net.tr";
+        }
+
         logger.LogInformation("IT Platform Agent starting. DeviceId={DeviceId}, RemoteId={RemoteId}, Server={ServerUrl}",
             collector.DeviceId, collector.RemoteId, serverUrl);
 

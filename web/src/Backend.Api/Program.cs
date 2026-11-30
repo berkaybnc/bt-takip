@@ -506,12 +506,22 @@ app.MapPost("/api/downloads/upload/{platform}", async (string platform, HttpCont
 
 app.MapGet("/api/downloads/config", (string? token, HttpContext ctx) =>
 {
-    var publicUrl = Environment.GetEnvironmentVariable("PUBLIC_API_URL")
-                    ?? $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+    var forwardedHost = ctx.Request.Headers["X-Forwarded-Host"].FirstOrDefault();
+    var forwardedProto = ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? "https";
+    var rawHost = !string.IsNullOrWhiteSpace(forwardedHost) ? forwardedHost : ctx.Request.Host.ToString();
+    var publicUrl = Environment.GetEnvironmentVariable("PUBLIC_API_URL");
+    if (string.IsNullOrWhiteSpace(publicUrl))
+    {
+        publicUrl = rawHost.Contains("localhost", StringComparison.OrdinalIgnoreCase) ||
+                    rawHost.StartsWith("backend", StringComparison.OrdinalIgnoreCase)
+            ? "https://envanter.medicom.net.tr"
+            : $"{forwardedProto}://{rawHost}";
+    }
+
     var configJson = System.Text.Json.JsonSerializer.Serialize(new
     {
         ServerUrl = publicUrl,
-        CustomerToken = string.IsNullOrWhiteSpace(token) ? "default-org-token" : token,
+        CustomerToken = string.IsNullOrWhiteSpace(token) ? "" : token.Trim(),
         AutoConnect = true
     }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
 
