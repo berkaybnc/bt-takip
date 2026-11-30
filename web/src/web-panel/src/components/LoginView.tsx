@@ -43,13 +43,17 @@ export function LoginView({
   return (
     <div style={{ minHeight: "100vh", background: "#121214", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
       <form onSubmit={handleSubmit} className="card" style={{ width: "100%", maxWidth: 400, padding: 28 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20 }}>
-          <div style={{ width: 36, height: 36, borderRadius: 8, background: "linear-gradient(135deg, #f97316, #ea580c)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 800, fontSize: 16 }}>
-            IT
-          </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
+          <img
+            src="/logo.png"
+            alt="BT Takip"
+            width={42}
+            height={42}
+            style={{ borderRadius: 10, objectFit: "cover", display: "block" }}
+          />
           <div>
-            <div style={{ fontSize: 18, fontWeight: 700, color: "#fafafa" }}>IT Platform</div>
-            <div style={{ fontSize: 12, color: "#71717a" }}>Kurumsal BT Envanter &amp; Yönetim Paneli</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: "#fafafa" }}>BT Takip</div>
+            <div style={{ fontSize: 12, color: "#71717a" }}>Medicom Bilişim • BT Envanter &amp; Yönetim Paneli</div>
           </div>
         </div>
 

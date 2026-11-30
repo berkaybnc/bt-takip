@@ -245,22 +245,13 @@ export function Sidebar({
           cursor: "pointer"
         }}
       >
-        <div
-          style={{
-            width: 30,
-            height: 30,
-            borderRadius: 7,
-            background: "linear-gradient(135deg, #f97316, #ea580c)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            color: "#fff",
-            fontWeight: 800,
-            fontSize: 15
-          }}
-        >
-          IT
-        </div>
+        <img
+          src="/logo.png"
+          alt="BT Takip"
+          width={30}
+          height={30}
+          style={{ borderRadius: 7, objectFit: "cover", display: "block" }}
+        />
         <span style={{ fontWeight: 700, fontSize: 17, letterSpacing: -0.3, color: "#fafafa" }}>
           BT Takip
         </span>
