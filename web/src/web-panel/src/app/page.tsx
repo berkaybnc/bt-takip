@@ -566,7 +566,7 @@ export default function ControlPanelPage() {
       </div>
 
       {showDownloadModal && (
-        <DownloadAgentModal apiBase={API_BASE} orgs={orgs} onClose={() => setShowDownloadModal(false)} />
+        <DownloadAgentModal apiBase={API_BASE} isSuperAdmin={isSuperAdmin} orgs={orgs} onClose={() => setShowDownloadModal(false)} />
       )}
     </div>
   );

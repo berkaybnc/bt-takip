@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Organization } from "../types/api";
+import { authFetch } from "../lib/authFetch";
 
 interface ReleaseItem {
   id: string;
@@ -19,22 +20,54 @@ interface ManifestResponse {
 
 export function DownloadAgentModal({
   apiBase,
+  isSuperAdmin,
   orgs,
   onClose
 }: {
   apiBase: string;
+  isSuperAdmin: boolean;
   orgs: Organization[];
   onClose: () => void;
 }) {
   const [manifest, setManifest] = useState<ManifestResponse | null>(null);
   const [selectedToken, setSelectedToken] = useState(orgs[0]?.customerToken || "");
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [uploadMsg, setUploadMsg] = useState("");
 
-  useEffect(() => {
+  const loadManifest = () => {
     fetch(`${apiBase}/api/downloads/manifest`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => setManifest(data))
       .catch(() => setManifest(null));
+  };
+
+  useEffect(() => {
+    loadManifest();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiBase]);
+
+  const handleUpload = async (platformId: string, file: File | undefined) => {
+    if (!file) return;
+    setUploadingId(platformId);
+    setUploadMsg(`${file.name} yükleniyor...`);
+    try {
+      const res = await authFetch(`${apiBase}/api/downloads/upload/${platformId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file
+      });
+      if (res.ok) {
+        setUploadMsg(`✓ ${file.name} başarıyla sunucuya yüklendi.`);
+        loadManifest();
+      } else {
+        setUploadMsg(`Yükleme başarısız (HTTP ${res.status}).`);
+      }
+    } catch {
+      setUploadMsg("Yükleme sırasında bağlantı hatası oluştu.");
+    } finally {
+      setUploadingId(null);
+    }
+  };
 
   return (
     <div
@@ -49,7 +82,7 @@ export function DownloadAgentModal({
         padding: 16
       }}
     >
-      <div className="card" style={{ width: "100%", maxWidth: 560, padding: 22 }}>
+      <div className="card" style={{ width: "100%", maxWidth: 620, padding: 22 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 18 }}>Masaüstü Uygulaması &amp; Ajan İndir</h2>
@@ -63,13 +96,13 @@ export function DownloadAgentModal({
         {/* Organization Token selector for pre-configured agent-config.json */}
         <div style={{ marginBottom: 14, padding: 12, background: "#141417", border: "1px solid #27272a", borderRadius: 8 }}>
           <div style={{ fontSize: 12, color: "#a1a1aa", marginBottom: 6 }}>
-            Önceden Yapılandırılmış Ayar Dosyası (`agent-config.json`)
+            Önceden Yapılandırılmış Ayar Dosyası (<code>agent-config.json</code>)
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <input
               value={selectedToken}
               onChange={(e) => setSelectedToken(e.target.value)}
-              placeholder="Kurum Token (opsiyonel)"
+              placeholder="Kurum Token"
               className="input-dark"
               style={{ flex: 1 }}
             />
@@ -81,10 +114,13 @@ export function DownloadAgentModal({
               ⬇ Config İndir
             </a>
           </div>
-          <div style={{ fontSize: 11, color: "#71717a", marginTop: 6 }}>
-            Bu dosyayı masaüstü uygulamasının yanına koyduğunuzda sunucu adresi ve token otomatik dolar.
-          </div>
         </div>
+
+        {uploadMsg && (
+          <div style={{ marginBottom: 10, padding: "8px 10px", borderRadius: 6, background: "#1e293b", color: "#93c5fd", fontSize: 12 }}>
+            {uploadMsg}
+          </div>
+        )}
 
         {/* Platform Release List */}
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -95,6 +131,7 @@ export function DownloadAgentModal({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
+                gap: 10,
                 padding: "10px 12px",
                 background: "#161618",
                 border: "1px solid #27272a",
@@ -107,13 +144,23 @@ export function DownloadAgentModal({
                   {item.fileName} {item.available ? `• ${(item.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : "• Henüz yüklenmedi"}
                 </div>
               </div>
-              {item.available ? (
-                <a href={`${apiBase}${item.downloadUrl}`} className="btn-accent" style={{ textDecoration: "none" }}>
-                  ⬇ İndir
-                </a>
-              ) : (
-                <span style={{ fontSize: 11, color: "#f59e0b" }}>Paket bekleniyor</span>
-              )}
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                {item.available && (
+                  <a href={`${apiBase}${item.downloadUrl}`} className="btn-accent" style={{ textDecoration: "none" }}>
+                    ⬇ İndir
+                  </a>
+                )}
+                {isSuperAdmin && (
+                  <label className="btn-dark" style={{ cursor: "pointer" }}>
+                    {uploadingId === item.id ? "Yükleniyor..." : "⬆ Yükle"}
+                    <input
+                      type="file"
+                      style={{ display: "none" }}
+                      onChange={(e) => handleUpload(item.id, e.target.files?.[0])}
+                    />
+                  </label>
+                )}
+              </div>
             </div>
           ))}
         </div>

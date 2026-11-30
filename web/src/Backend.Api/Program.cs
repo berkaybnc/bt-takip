@@ -6,6 +6,11 @@ using Shared.Contracts.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.Limits.MaxRequestBodySize = 250 * 1024 * 1024; // 250 MB for installer uploads
+});
+
 builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<AlertEngine>();
 builder.Services.AddSingleton<TenantLicenseService>();
@@ -394,15 +399,14 @@ app.MapGet("/api/plans", (TenantLicenseService tenants) => Results.Ok(tenants.Pl
 
 var releasesDir = Environment.GetEnvironmentVariable("RELEASES_DIR")
                   ?? Path.Combine(AppContext.BaseDirectory, "releases");
-var githubReleaseBase = Environment.GetEnvironmentVariable("RELEASES_BASE_URL")
-                        ?? "https://github.com/Medicom-Bilisim/bt-takip/releases/latest/download";
 Directory.CreateDirectory(releasesDir);
 
 app.MapGet("/api/downloads/manifest", () =>
 {
     var platforms = new[]
     {
-        new { id = "win-x64", label = "Windows (64-bit) — Masaüstü & Ajan", fileName = "ITPlatform-Desktop-win-x64.zip" },
+        new { id = "win-x64", label = "Windows (64-bit) — Masaüstü & Desk", fileName = "ITPlatform-Desktop-win-x64.zip" },
+        new { id = "win-x64-agent", label = "Windows (64-bit) — Sadece Ajan", fileName = "ITPlatform-Agent-win-x64.zip" },
         new { id = "osx-arm64", label = "macOS (Apple Silicon)", fileName = "ITPlatform-Desktop-osx-arm64.zip" },
         new { id = "osx-x64", label = "macOS (Intel)", fileName = "ITPlatform-Desktop-osx-x64.zip" },
         new { id = "linux-x64", label = "Linux (x64)", fileName = "ITPlatform-Desktop-linux-x64.tar.gz" }
@@ -417,7 +421,7 @@ app.MapGet("/api/downloads/manifest", () =>
             p.id,
             p.label,
             p.fileName,
-            available = true,
+            available = localExists,
             sizeBytes = localExists ? new FileInfo(fullPath).Length : 0L,
             downloadUrl = $"/api/downloads/{p.id}"
         };
@@ -426,22 +430,43 @@ app.MapGet("/api/downloads/manifest", () =>
     return Results.Ok(new { version = "1.1.0", items });
 });
 
+static string? ResolveReleaseFileName(string platform) => platform switch
+{
+    "win-x64" => "ITPlatform-Desktop-win-x64.zip",
+    "win-x64-agent" => "ITPlatform-Agent-win-x64.zip",
+    "osx-arm64" => "ITPlatform-Desktop-osx-arm64.zip",
+    "osx-x64" => "ITPlatform-Desktop-osx-x64.zip",
+    "linux-x64" => "ITPlatform-Desktop-linux-x64.tar.gz",
+    _ => null
+};
+
 app.MapGet("/api/downloads/{platform}", (string platform) =>
 {
-    var fileName = platform switch
-    {
-        "win-x64" => "ITPlatform-Desktop-win-x64.zip",
-        "osx-arm64" => "ITPlatform-Desktop-osx-arm64.zip",
-        "osx-x64" => "ITPlatform-Desktop-osx-x64.zip",
-        "linux-x64" => "ITPlatform-Desktop-linux-x64.tar.gz",
-        _ => null
-    };
+    var fileName = ResolveReleaseFileName(platform);
     if (fileName is null) return Results.BadRequest();
     var fullPath = Path.Combine(releasesDir, fileName);
     if (File.Exists(fullPath))
         return Results.File(fullPath, "application/octet-stream", fileName);
 
-    return Results.Redirect($"{githubReleaseBase.TrimEnd('/')}/{fileName}");
+    return Results.NotFound(new { error = $"'{fileName}' henüz sunucuya yüklenmedi. Süper Admin olarak 'Paket Yükle' ile yükleyebilirsiniz." });
+});
+
+app.MapPost("/api/downloads/upload/{platform}", async (string platform, HttpContext ctx, AuthService auth) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
+        return Results.Forbid();
+
+    var fileName = ResolveReleaseFileName(platform);
+    if (fileName is null) return Results.BadRequest(new { error = "Geçersiz platform." });
+
+    var fullPath = Path.Combine(releasesDir, fileName);
+    await using var fs = File.Create(fullPath);
+    await ctx.Request.Body.CopyToAsync(fs);
+    await fs.FlushAsync();
+
+    return Results.Ok(new { uploaded = true, fileName, sizeBytes = new FileInfo(fullPath).Length });
 });
 
 app.MapGet("/api/downloads/config", (string? token, HttpContext ctx) =>
