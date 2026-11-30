@@ -45,6 +45,11 @@ public partial class MainWindow : Window
 
         _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         _telemetryTimer.Tick += async (_, _) => await SendTelemetryTickAsync();
+
+        if (!string.IsNullOrWhiteSpace(CustomerTokenBox.Text))
+        {
+            Opened += (_, _) => OnConnectClicked(null, new RoutedEventArgs());
+        }
     }
 
     private void LoadExternalConfigIfPresent()

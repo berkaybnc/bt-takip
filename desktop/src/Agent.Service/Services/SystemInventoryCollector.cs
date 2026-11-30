@@ -12,6 +12,9 @@ public sealed class SystemInventoryCollector
 {
     private readonly string _deviceId;
     private readonly string _remoteId;
+    private string _cachedAntivirus = "Bilinmiyor";
+    private string _cachedFirewall = "Bilinmiyor";
+    private DateTime _lastSecurityCheckUtc = DateTime.MinValue;
 
     public SystemInventoryCollector()
     {
@@ -86,6 +89,13 @@ public sealed class SystemInventoryCollector
             // Ignore permission-restricted port inspection
         }
 
+        if ((DateTime.UtcNow - _lastSecurityCheckUtc).TotalMinutes >= 5)
+        {
+            _cachedAntivirus = DetectAntivirusStatus();
+            _cachedFirewall = DetectFirewallStatus();
+            _lastSecurityCheckUtc = DateTime.UtcNow;
+        }
+
         return new TelemetrySnapshotDto
         {
             DeviceId = _deviceId,
@@ -98,8 +108,8 @@ public sealed class SystemInventoryCollector
             DiskUsagePercent = avgDiskUsed,
             UptimeSeconds = Environment.TickCount64 / 1000,
             ActiveUser = Environment.UserName,
-            AntivirusStatus = DetectAntivirusStatus(),
-            FirewallStatus = DetectFirewallStatus(),
+            AntivirusStatus = _cachedAntivirus,
+            FirewallStatus = _cachedFirewall,
             OpenPorts = openPorts,
             TimestampUtc = DateTime.UtcNow
         };
