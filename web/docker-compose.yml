@@ -28,6 +28,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       RELEASES_DIR: /app/releases
+      DATA_DIR: /app/data
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
       VAULT__MASTERKEY: ${VAULT_MASTER_KEY:-ChangeMe32CharMasterKey!}
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-ChangeMe32CharJwtSigningKey!}
@@ -36,6 +37,7 @@ services:
       PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5100}
     volumes:
       - releases_data:/app/releases
+      - backend_data:/app/data
     expose:
       - "5100"
     depends_on:
@@ -61,3 +63,4 @@ volumes:
   pgdata:
   redisdata:
   releases_data:
+  backend_data:

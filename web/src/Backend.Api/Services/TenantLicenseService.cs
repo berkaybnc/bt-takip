@@ -56,8 +56,16 @@ public sealed class TenantLicenseService
         }
     ];
 
+    private const string OrgsFileName = "organizations.json";
+
     public TenantLicenseService()
     {
+        var saved = PersistentStoreHelper.Load<List<OrganizationDto>>(OrgsFileName);
+        if (saved is not null)
+        {
+            foreach (var o in saved)
+                _orgs[o.Id] = o;
+        }
     }
 
     public IReadOnlyList<OrganizationDto> GetOrganizations() =>
@@ -65,12 +73,12 @@ public sealed class TenantLicenseService
 
     public OrganizationDto CreateOrganization(OrganizationDto org)
     {
-        // New customers automatically get 5 free Standard licenses + 30-day trial option
         var normalized = org.RoleType == "Customer" && org.MaxDevices <= 0
             ? org with { PlanTier = "Standard", MaxDevices = 5, TrialEndsAtUtc = DateTime.UtcNow.AddDays(30) }
             : org;
 
         _orgs[normalized.Id] = normalized;
+        PersistentStoreHelper.Save(OrgsFileName, _orgs.Values.ToList());
         return normalized;
     }
 

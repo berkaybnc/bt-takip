@@ -36,6 +36,7 @@ public sealed class AuthService
         public required string PasswordHash { get; init; }
     }
 
+    private const string UsersFileName = "users.json";
     private readonly ConcurrentDictionary<string, StoredUser> _usersByEmail = new(StringComparer.OrdinalIgnoreCase);
     private readonly byte[] _signingKey;
 
@@ -46,15 +47,27 @@ public sealed class AuthService
                      ?? "BT-Takip-Default-Signing-Key-Change-In-Production-2026!";
         _signingKey = SHA256.HashData(Encoding.UTF8.GetBytes(secret));
 
+        // Load previously persisted users from /app/data/users.json
+        var saved = PersistentStoreHelper.Load<List<StoredUser>>(UsersFileName);
+        if (saved is not null)
+        {
+            foreach (var u in saved)
+                _usersByEmail[u.Profile.Email.Trim()] = u;
+        }
+
+        // Ensure configured SuperAdmin always exists
         var superEmail = Environment.GetEnvironmentVariable("SUPERADMIN_EMAIL") ?? "admin@bttakip.local";
         var superPassword = Environment.GetEnvironmentVariable("SUPERADMIN_PASSWORD") ?? "Admin123!";
-        RegisterUser(new AuthUserDto
+        if (!_usersByEmail.ContainsKey(superEmail.Trim()))
         {
-            Id = "USR-ROOT",
-            Email = superEmail,
-            FullName = "Sistem Yöneticisi (Süper Admin)",
-            Role = "SuperAdmin"
-        }, superPassword);
+            RegisterUser(new AuthUserDto
+            {
+                Id = "USR-ROOT",
+                Email = superEmail,
+                FullName = "Sistem Yöneticisi (Süper Admin)",
+                Role = "SuperAdmin"
+            }, superPassword);
+        }
     }
 
     public AuthUserDto RegisterUser(AuthUserDto profile, string plainPassword)
@@ -65,6 +78,7 @@ public sealed class AuthService
             PasswordHash = HashPassword(plainPassword)
         };
         _usersByEmail[profile.Email.Trim()] = stored;
+        PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
         return profile;
     }
 
