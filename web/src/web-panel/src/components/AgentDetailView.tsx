@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { authFetch } from "../lib/authFetch";
 import {
   AdvancedMonitoringSnapshot,
   AlertEvent,
@@ -78,9 +79,9 @@ export function AgentDetailView({
     const loadDetails = async () => {
       try {
         const [monRes, compRes, histRes] = await Promise.all([
-          fetch(`${apiBase}/api/devices/${device.deviceId}/monitoring`),
-          fetch(`${apiBase}/api/compliance/cve/${device.deviceId}`),
-          fetch(`${apiBase}/api/devices/${device.deviceId}/history`)
+          authFetch(`${apiBase}/api/devices/${device.deviceId}/monitoring`),
+          authFetch(`${apiBase}/api/compliance/cve/${device.deviceId}`),
+          authFetch(`${apiBase}/api/devices/${device.deviceId}/history`)
         ]);
         if (!active) return;
         if (monRes.ok) setMonitoring(await monRes.json());
@@ -99,7 +100,7 @@ export function AgentDetailView({
   }, [apiBase, device.deviceId]);
 
   const saveMeta = async () => {
-    const res = await fetch(`${apiBase}/api/devices/${device.deviceId}/meta`, {
+    const res = await authFetch(`${apiBase}/api/devices/${device.deviceId}/meta`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tag, department, notes })

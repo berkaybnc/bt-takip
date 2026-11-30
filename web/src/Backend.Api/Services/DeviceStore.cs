@@ -8,6 +8,7 @@ public sealed class DeviceRecord
     public required string DeviceId { get; init; }
     public string ConnectionId { get; set; } = string.Empty;
     public string RemoteId { get; set; } = string.Empty;
+    public string CustomerToken { get; set; } = string.Empty;
     public bool IsOnline { get; set; }
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
     public string Tag { get; set; } = string.Empty;
@@ -21,7 +22,7 @@ public sealed class DeviceRecord
 
 public sealed record ActivityPointDto(DateTime TimestampUtc, int OnlineCount, int TotalCount);
 
-public sealed class DeviceStore(AlertEngine alertEngine)
+public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService tenants)
 {
     private readonly ConcurrentDictionary<string, DeviceRecord> _devices = new();
     private readonly ConcurrentDictionary<string, string> _connectionToDevice = new();
@@ -55,6 +56,7 @@ public sealed class DeviceStore(AlertEngine alertEngine)
                 DeviceId = inventory.DeviceId,
                 ConnectionId = connectionId,
                 RemoteId = inventory.RemoteId,
+                CustomerToken = inventory.CustomerToken,
                 IsOnline = true,
                 LastSeenUtc = DateTime.UtcNow,
                 LatestInventory = inventory
@@ -64,6 +66,8 @@ public sealed class DeviceStore(AlertEngine alertEngine)
                 previousInventory = existing.LatestInventory;
                 existing.ConnectionId = connectionId;
                 existing.RemoteId = string.IsNullOrWhiteSpace(inventory.RemoteId) ? existing.RemoteId : inventory.RemoteId;
+                if (!string.IsNullOrWhiteSpace(inventory.CustomerToken))
+                    existing.CustomerToken = inventory.CustomerToken;
                 existing.IsOnline = true;
                 existing.LastSeenUtc = DateTime.UtcNow;
                 existing.LatestInventory = inventory;
@@ -168,46 +172,64 @@ public sealed class DeviceStore(AlertEngine alertEngine)
         }
     }
 
-    public string? FindConnectionByRemoteId(string remoteId)
-    {
-        var normalized = remoteId.Replace(" ", string.Empty).Trim();
-        return _devices.Values
-            .FirstOrDefault(d => d.IsOnline && d.RemoteId.Replace(" ", string.Empty) == normalized)
-            ?.ConnectionId;
-    }
-
-    public IReadOnlyList<DeviceSummaryDto> GetDeviceSummaries()
+    public IReadOnlyList<DeviceSummaryDto> GetDeviceSummaries(string? customerTokenFilter = null)
     {
         return _devices.Values
+            .Where(d => string.IsNullOrWhiteSpace(customerTokenFilter) ||
+                        string.Equals(d.CustomerToken, customerTokenFilter, StringComparison.Ordinal))
             .OrderByDescending(d => d.IsOnline)
             .ThenBy(d => d.LatestInventory?.Hostname ?? d.LatestTelemetry?.Hostname ?? d.DeviceId)
-            .Select(d => new DeviceSummaryDto
+            .Select(d =>
             {
-                DeviceId = d.DeviceId,
-                RemoteId = d.RemoteId,
-                Hostname = d.LatestInventory?.Hostname ?? d.LatestTelemetry?.Hostname ?? d.DeviceId,
-                OsName = d.LatestInventory?.OsName ?? "Unknown",
-                ActiveUser = d.LatestTelemetry?.ActiveUser ?? d.LatestInventory?.ActiveUser ?? "-",
-                AgentVersion = d.LatestInventory?.AgentVersion ?? "1.0.0",
-                IsOnline = d.IsOnline,
-                CpuUsagePercent = d.LatestTelemetry?.CpuUsagePercent ?? 0,
-                RamUsagePercent = d.LatestTelemetry?.RamUsagePercent ?? 0,
-                DiskUsagePercent = d.LatestTelemetry?.DiskUsagePercent ?? 0,
-                UptimeSeconds = d.LatestTelemetry?.UptimeSeconds ?? 0,
-                AntivirusStatus = d.LatestTelemetry?.AntivirusStatus ?? "Unknown",
-                FirewallStatus = d.LatestTelemetry?.FirewallStatus ?? "Unknown",
-                Tag = d.Tag,
-                Department = d.Department,
-                Notes = d.Notes,
-                OpenPorts = d.LatestTelemetry?.OpenPorts ?? [],
-                LastSeenUtc = d.LastSeenUtc,
-                LatestInventory = d.LatestInventory
+                var org = !string.IsNullOrWhiteSpace(d.CustomerToken) ? tenants.FindByToken(d.CustomerToken) : null;
+                return new DeviceSummaryDto
+                {
+                    DeviceId = d.DeviceId,
+                    RemoteId = d.RemoteId,
+                    Hostname = d.LatestInventory?.Hostname ?? d.LatestTelemetry?.Hostname ?? d.DeviceId,
+                    CustomerToken = d.CustomerToken,
+                    CompanyName = org?.Name ?? (string.IsNullOrWhiteSpace(d.CustomerToken) ? "Atanmamış" : d.CustomerToken),
+                    OsName = d.LatestInventory?.OsName ?? "Unknown",
+                    ActiveUser = d.LatestTelemetry?.ActiveUser ?? d.LatestInventory?.ActiveUser ?? "-",
+                    AgentVersion = d.LatestInventory?.AgentVersion ?? "1.0.0",
+                    IsOnline = d.IsOnline,
+                    CpuUsagePercent = d.LatestTelemetry?.CpuUsagePercent ?? 0,
+                    RamUsagePercent = d.LatestTelemetry?.RamUsagePercent ?? 0,
+                    DiskUsagePercent = d.LatestTelemetry?.DiskUsagePercent ?? 0,
+                    UptimeSeconds = d.LatestTelemetry?.UptimeSeconds ?? 0,
+                    AntivirusStatus = d.LatestTelemetry?.AntivirusStatus ?? "Unknown",
+                    FirewallStatus = d.LatestTelemetry?.FirewallStatus ?? "Unknown",
+                    Tag = d.Tag,
+                    Department = d.Department,
+                    Notes = d.Notes,
+                    OpenPorts = d.LatestTelemetry?.OpenPorts ?? [],
+                    LastSeenUtc = d.LastSeenUtc,
+                    LatestInventory = d.LatestInventory
+                };
             })
             .ToList();
     }
 
-    public DeviceSummaryDto? GetDevice(string deviceId) =>
-        GetDeviceSummaries().FirstOrDefault(d => d.DeviceId == deviceId);
+    public DeviceSummaryDto? GetDevice(string deviceId, string? customerTokenFilter = null) =>
+        GetDeviceSummaries(customerTokenFilter).FirstOrDefault(d => d.DeviceId == deviceId);
+
+    public bool DeviceBelongsToTenant(string deviceId, string? customerTokenFilter)
+    {
+        if (string.IsNullOrWhiteSpace(customerTokenFilter)) return true;
+        return _devices.TryGetValue(deviceId, out var rec) &&
+               string.Equals(rec.CustomerToken, customerTokenFilter, StringComparison.Ordinal);
+    }
+
+    public string? FindConnectionByRemoteId(string remoteId, string? customerTokenFilter = null)
+    {
+        var normalized = remoteId.Replace(" ", string.Empty).Trim();
+        return _devices.Values
+            .FirstOrDefault(d => d.IsOnline &&
+                                 d.RemoteId.Replace(" ", string.Empty) == normalized &&
+                                 (string.IsNullOrWhiteSpace(customerTokenFilter) ||
+                                  string.Equals(d.CustomerToken, customerTokenFilter, StringComparison.Ordinal)))
+            ?.ConnectionId;
+    }
 
     public TicketDto AddTicket(TicketDto ticket)
     {

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { authFetch } from "../lib/authFetch";
 import {
   CredentialSummary,
   DeviceSummary,
@@ -87,6 +88,7 @@ export function AgentsListView({
             <tr style={{ textAlign: "left", borderBottom: "1px solid #2a2a2e", color: "#71717a" }}>
               <th style={{ padding: 11 }}>Durum</th>
               <th style={{ padding: 11 }}>Ajan</th>
+              <th style={{ padding: 11 }}>Firma</th>
               <th style={{ padding: 11 }}>Kullanıcı</th>
               <th style={{ padding: 11 }}>Platform</th>
               <th style={{ padding: 11 }}>Versiyon</th>
@@ -101,7 +103,7 @@ export function AgentsListView({
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={11} style={{ padding: 28, textAlign: "center", color: "#71717a" }}>
+                <td colSpan={12} style={{ padding: 28, textAlign: "center", color: "#71717a" }}>
                   Kriterlere uygun ajan bulunamadı.
                 </td>
               </tr>
@@ -121,6 +123,7 @@ export function AgentsListView({
                       {d.hostname}
                     </button>
                   </td>
+                  <td style={{ padding: 11, color: "#f97316", fontSize: 12, fontWeight: 600 }}>{d.companyName || "-"}</td>
                   <td style={{ padding: 11, color: "#a1a1aa" }}>{d.activeUser}</td>
                   <td style={{ padding: 11 }}>{d.osName}</td>
                   <td style={{ padding: 11, color: "#a1a1aa" }}>v{d.agentVersion}</td>
@@ -163,7 +166,7 @@ export function TicketsView({
   const createTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    await fetch(`${apiBase}/api/tickets`, {
+    await authFetch(`${apiBase}/api/tickets`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title, hostname: hostname || "Genel", priority, description })
@@ -175,7 +178,7 @@ export function TicketsView({
   };
 
   const updateStatus = async (id: string, status: string) => {
-    await fetch(`${apiBase}/api/tickets/${id}/status`, {
+    await authFetch(`${apiBase}/api/tickets/${id}/status`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status })
@@ -296,7 +299,7 @@ export function InventoryView({
   const addAsset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await fetch(`${apiBase}/api/assets`, {
+    await authFetch(`${apiBase}/api/assets`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, deviceType, serialNumber, department })
@@ -307,12 +310,12 @@ export function InventoryView({
   };
 
   const deleteAsset = async (id: string) => {
-    await fetch(`${apiBase}/api/assets/${id}`, { method: "DELETE" });
+    await authFetch(`${apiBase}/api/assets/${id}`, { method: "DELETE" });
     onReload();
   };
 
   const restoreAsset = async (id: string) => {
-    await fetch(`${apiBase}/api/assets/${id}/restore`, { method: "POST" });
+    await authFetch(`${apiBase}/api/assets/${id}/restore`, { method: "POST" });
     onReload();
   };
 
@@ -402,7 +405,7 @@ export function VaultView({
   const addItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !plainSecret.trim()) return;
-    await fetch(`${apiBase}/api/vault`, {
+    await authFetch(`${apiBase}/api/vault`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title, targetHost, protocol, username, plainSecret, notes: "" })
@@ -415,7 +418,7 @@ export function VaultView({
   };
 
   const revealSecret = async (id: string) => {
-    const res = await fetch(`${apiBase}/api/vault/${id}/reveal`, { method: "POST" });
+    const res = await authFetch(`${apiBase}/api/vault/${id}/reveal`, { method: "POST" });
     if (res.ok) {
       const data = await res.json();
       setRevealed((prev) => ({ ...prev, [id]: data.secret }));
@@ -466,57 +469,96 @@ export function VaultView({
 
 export function OrganizationsAndLicensesView({
   apiBase,
+  isSuperAdmin,
   orgs,
   warranties,
   licenses,
   onReload
 }: {
   apiBase: string;
+  isSuperAdmin: boolean;
   orgs: Organization[];
   warranties: WarrantyRecord[];
   licenses: SoftwareLicense[];
   onReload: () => void;
 }) {
-  const [orgName, setOrgName] = useState("");
+  const [companyName, setCompanyName] = useState("");
   const [planTier, setPlanTier] = useState("Standard");
   const [maxDevices, setMaxDevices] = useState("25");
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [createdInfo, setCreatedInfo] = useState("");
 
-  const createOrg = async (e: React.FormEvent) => {
+  const createOrgWithAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!orgName.trim()) return;
-    await fetch(`${apiBase}/api/organizations`, {
+    if (!companyName.trim() || !adminEmail.trim() || !adminPassword.trim()) return;
+    const res = await authFetch(`${apiBase}/api/organizations/with-admin`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: orgName, roleType: "Customer", planTier, maxDevices: Number(maxDevices) || 5 })
+      body: JSON.stringify({
+        companyName,
+        planTier,
+        maxDevices: Number(maxDevices) || 25,
+        adminEmail,
+        adminFullName: `${companyName} Yöneticisi`,
+        adminPassword
+      })
     });
-    setOrgName("");
-    onReload();
+    if (res.ok) {
+      const data = await res.json();
+      setCreatedInfo(`Firma oluşturuldu! Firma Sahibi Girişi: ${adminEmail} • Kurum Token: ${data.organization.customerToken}`);
+      setCompanyName("");
+      setAdminEmail("");
+      setAdminPassword("");
+      onReload();
+    }
   };
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div className="card" style={{ padding: 18 }}>
-        <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>Organizasyonlar ({orgs.length})</h2>
-        <form onSubmit={createOrg} style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr auto", gap: 8, marginBottom: 14 }}>
-          <input value={orgName} onChange={(e) => setOrgName(e.target.value)} placeholder="İşletme / Şube Adı" className="input-dark" required />
-          <select value={planTier} onChange={(e) => setPlanTier(e.target.value)} className="input-dark">
-            <option value="Free">Free</option>
-            <option value="Basic">Basic</option>
-            <option value="Standard">Standard</option>
-            <option value="Enterprise">Enterprise</option>
-          </select>
-          <input type="number" value={maxDevices} onChange={(e) => setMaxDevices(e.target.value)} placeholder="Koltuk Sayısı" className="input-dark" />
-          <button type="submit" className="btn-accent">+ Organizasyon Ekle</button>
-        </form>
+        <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>
+          {isSuperAdmin ? `Firmalar & Firma Admin Panelleri (${orgs.length})` : "Firmanız & Lisans Bilgileri"}
+        </h2>
+
+        {isSuperAdmin && (
+          <form onSubmit={createOrgWithAdmin} style={{ display: "grid", gap: 10, marginBottom: 16, padding: 14, background: "#141417", border: "1px solid #27272a", borderRadius: 8 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: "#fafafa" }}>+ Yeni Firma ve Firma Yöneticisi Hesabı Oluştur</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1.5fr 1fr 0.7fr 1.4fr 1fr auto", gap: 8 }}>
+              <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Firma Adı (örn. ABC Makina)" className="input-dark" required />
+              <select value={planTier} onChange={(e) => setPlanTier(e.target.value)} className="input-dark">
+                <option value="Free">Free</option>
+                <option value="Basic">Basic</option>
+                <option value="Standard">Standard</option>
+                <option value="Enterprise">Enterprise</option>
+              </select>
+              <input type="number" value={maxDevices} onChange={(e) => setMaxDevices(e.target.value)} placeholder="Koltuk" className="input-dark" />
+              <input type="email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="Firma Admin E-posta" className="input-dark" required />
+              <input type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} placeholder="Admin Şifre" className="input-dark" required />
+              <button type="submit" className="btn-accent">Oluştur</button>
+            </div>
+            {createdInfo && <div style={{ fontSize: 12, color: "#4ade80" }}>✓ {createdInfo}</div>}
+          </form>
+        )}
+
         {orgs.length === 0 ? (
-          <p style={{ color: "#71717a", fontSize: 13 }}>Henüz organizasyon eklenmedi. Yukarıdan kendi işletmenizi ekleyebilirsiniz.</p>
+          <p style={{ color: "#71717a", fontSize: 13 }}>Henüz firma eklenmedi. Yukarıdan yeni bir firma ve yönetici hesabı oluşturabilirsiniz.</p>
         ) : (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
             {orgs.map((o) => (
               <div key={o.id} style={{ background: "#141417", border: "1px solid #27272a", borderRadius: 8, padding: 12, fontSize: 13 }}>
-                <div style={{ fontWeight: 700 }}>{o.name}</div>
+                <div style={{ fontWeight: 700, color: "#fff" }}>{o.name}</div>
                 <div style={{ color: "#a1a1aa", fontSize: 12 }}>{o.planTier} • {o.maxDevices} koltuk</div>
-                <div style={{ fontFamily: "monospace", fontSize: 11, color: "#f97316", marginTop: 4 }}>Token: {o.customerToken}</div>
+                <div style={{ fontFamily: "monospace", fontSize: 11, color: "#f97316", marginTop: 6, wordBreak: "break-all" }}>
+                  Token: {o.customerToken}
+                </div>
+                <a
+                  href={`${apiBase}/api/downloads/config?token=${encodeURIComponent(o.customerToken)}`}
+                  className="btn-dark"
+                  style={{ display: "inline-block", marginTop: 8, textDecoration: "none", fontSize: 11 }}
+                >
+                  ⬇ Bu Firma İçin agent-config.json İndir
+                </a>
               </div>
             ))}
           </div>

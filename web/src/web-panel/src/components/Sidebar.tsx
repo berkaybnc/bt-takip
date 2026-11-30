@@ -108,10 +108,12 @@ const SECTIONS: { title: string; items: NavNode[] }[] = [
 
 export function Sidebar({
   activeView,
-  onSelectView
+  onSelectView,
+  onLogout
 }: {
   activeView: NavView;
   onSelectView: (view: NavView) => void;
+  onLogout: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
@@ -305,6 +307,12 @@ export function Sidebar({
           style={{ background: "transparent", border: "none", color: "#3b82f6", fontSize: 12, fontWeight: 500, textAlign: "left", padding: "5px 8px", cursor: "pointer" }}
         >
           💬 Geri Bildirim Gönder
+        </button>
+        <button
+          onClick={onLogout}
+          style={{ background: "transparent", border: "none", color: "#ef4444", fontSize: 12, fontWeight: 500, textAlign: "left", padding: "5px 8px", cursor: "pointer" }}
+        >
+          ↪ Çıkış Yap
         </button>
       </div>
     </aside>

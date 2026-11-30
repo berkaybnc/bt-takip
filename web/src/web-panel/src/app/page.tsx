@@ -6,6 +6,8 @@ import { ActivityPoint, AgentActivityChart, DonutChart, HorizontalBarList } from
 import { AgentDetailView } from "../components/AgentDetailView";
 import { AlarmsView, SecurityComplianceView } from "../components/AlarmsSecurityView";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
+import { LoginView } from "../components/LoginView";
+import { authFetch, getStoredToken, setStoredToken } from "../lib/authFetch";
 import {
   AgentsListView,
   InventoryView,
@@ -16,6 +18,7 @@ import {
 import {
   AlertEvent,
   AlertRule,
+  AuthUser,
   CredentialSummary,
   DeviceSummary,
   ManualAsset,
@@ -30,6 +33,10 @@ import {
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100";
 
 export default function ControlPanelPage() {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [companyFilter, setCompanyFilter] = useState<string>("");
+
   const [activeView, setActiveView] = useState<NavView>("dashboard");
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [showBanner, setShowBanner] = useState(true);
@@ -52,24 +59,53 @@ export default function ControlPanelPage() {
   const [licenses, setLicenses] = useState<SoftwareLicense[]>([]);
   const [activityHistory, setActivityHistory] = useState<ActivityPoint[]>([]);
 
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) {
+      setAuthChecked(true);
+      return;
+    }
+    authFetch(`${API_BASE}/api/auth/me`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((u) => {
+        setUser(u);
+        if (!u) setStoredToken(null);
+      })
+      .finally(() => setAuthChecked(true));
+  }, []);
+
+  const handleLogout = () => {
+    setStoredToken(null);
+    setUser(null);
+    setCompanyFilter("");
+    setActiveView("dashboard");
+  };
+
   const loadAll = async () => {
+    if (!user) return;
+    const scopeQs = user.role === "SuperAdmin" && companyFilter ? `?customerToken=${encodeURIComponent(companyFilter)}` : "";
     try {
       const [devR, alertR, ticketR, sessR, secR, ruleR, orgR, assetR, trashR, vaultR, actR, warR, licR] =
         await Promise.all([
-          fetch(`${API_BASE}/api/devices`),
-          fetch(`${API_BASE}/api/alerts`),
-          fetch(`${API_BASE}/api/tickets`),
-          fetch(`${API_BASE}/api/remote/sessions`),
-          fetch(`${API_BASE}/api/security/events`),
-          fetch(`${API_BASE}/api/alert-rules`),
-          fetch(`${API_BASE}/api/organizations`),
-          fetch(`${API_BASE}/api/assets`),
-          fetch(`${API_BASE}/api/assets?deleted=true`),
-          fetch(`${API_BASE}/api/vault`),
-          fetch(`${API_BASE}/api/activity`),
-          fetch(`${API_BASE}/api/warranties`),
-          fetch(`${API_BASE}/api/licenses`)
+          authFetch(`${API_BASE}/api/devices${scopeQs}`),
+          authFetch(`${API_BASE}/api/alerts${scopeQs}`),
+          authFetch(`${API_BASE}/api/tickets${scopeQs}`),
+          authFetch(`${API_BASE}/api/remote/sessions`),
+          authFetch(`${API_BASE}/api/security/events${scopeQs}`),
+          authFetch(`${API_BASE}/api/alert-rules`),
+          authFetch(`${API_BASE}/api/organizations`),
+          authFetch(`${API_BASE}/api/assets`),
+          authFetch(`${API_BASE}/api/assets?deleted=true`),
+          authFetch(`${API_BASE}/api/vault`),
+          authFetch(`${API_BASE}/api/activity`),
+          authFetch(`${API_BASE}/api/warranties`),
+          authFetch(`${API_BASE}/api/licenses`)
         ]);
+
+      if (devR.status === 401) {
+        handleLogout();
+        return;
+      }
 
       if (devR.ok) setDevices(await devR.json());
       if (alertR.ok) setAlerts(await alertR.json());
@@ -91,22 +127,24 @@ export default function ControlPanelPage() {
   };
 
   useEffect(() => {
+    if (!user) return;
     loadAll();
     const t = setInterval(loadAll, 5000);
     return () => clearInterval(t);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, companyFilter]);
 
   const triggerRemoteConnect = async (remoteId: string, hostname: string) => {
-    const res = await fetch(`${API_BASE}/api/remote/connect`, {
+    const res = await authFetch(`${API_BASE}/api/remote/connect`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetRemoteId: remoteId, requesterName: "Web Panel", mode: "RemoteControl" })
+      body: JSON.stringify({ targetRemoteId: remoteId, requesterName: user?.fullName || "Web Panel", mode: "RemoteControl" })
     });
-    setToast(res.ok ? `${hostname} (${remoteId}) için uzak masaüstü oturumu başlatıldı.` : `${hostname} çevrimdışı.`);
+    setToast(res.ok ? `${hostname} (${remoteId}) için uzak masaüstü oturumu başlatıldı.` : `${hostname} çevrimdışı veya yetkiniz yok.`);
   };
 
   const triggerInventoryRefresh = async (deviceId: string) => {
-    const res = await fetch(`${API_BASE}/api/devices/${deviceId}/refresh`, { method: "POST" });
+    const res = await authFetch(`${API_BASE}/api/devices/${deviceId}/refresh`, { method: "POST" });
     setToast(res.ok ? "Envanter yenileme komutu ajana gönderildi." : "Cihaz çevrimdışı.");
     setTimeout(loadAll, 1500);
   };
@@ -172,9 +210,24 @@ export default function ControlPanelPage() {
     return [...map.entries()].map(([label, value], i) => ({ label, value, color: palette[i % palette.length] }));
   }, [devices]);
 
+  if (!authChecked) {
+    return (
+      <div style={{ minHeight: "100vh", background: "#121214", display: "flex", alignItems: "center", justifyContent: "center", color: "#a1a1aa" }}>
+        Oturum kontrol ediliyor...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginView apiBase={API_BASE} onLoginSuccess={(u) => setUser(u)} />;
+  }
+
+  const isSuperAdmin = user.role === "SuperAdmin";
+  const authTokenParam = getStoredToken() ? `authToken=${encodeURIComponent(getStoredToken()!)}` : "";
+
   return (
     <div style={{ display: "flex", minHeight: "100vh", background: "#121214" }}>
-      <Sidebar activeView={activeView} onSelectView={setActiveView} />
+      <Sidebar activeView={activeView} onSelectView={setActiveView} onLogout={handleLogout} />
 
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
         {/* Top Navbar */}
@@ -189,26 +242,52 @@ export default function ControlPanelPage() {
             justifyContent: "space-between",
             position: "sticky",
             top: 0,
-            zIndex: 20
+            zIndex: 20,
+            gap: 12
           }}
         >
-          <input
-            type="text"
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            placeholder="Ara... (Ctrl+K)"
-            className="input-dark"
-            style={{ width: 320, padding: "6px 12px" }}
-          />
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <input
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Ara... (Ctrl+K)"
+              className="input-dark"
+              style={{ width: 260, padding: "6px 12px" }}
+            />
+
+            {isSuperAdmin ? (
+              <select
+                value={companyFilter}
+                onChange={(e) => setCompanyFilter(e.target.value)}
+                className="input-dark"
+                style={{ padding: "6px 10px", borderColor: "#ea580c" }}
+              >
+                <option value="">🏢 Tüm Firmalar ({orgs.length})</option>
+                {orgs.map((o) => (
+                  <option key={o.id} value={o.customerToken}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span style={{ fontSize: 12, padding: "5px 10px", borderRadius: 7, background: "#27272c", color: "#f97316", fontWeight: 600 }}>
+                🏢 {user.orgName || "Firmanız"}
+              </span>
+            )}
+          </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <button onClick={() => setShowDownloadModal(true)} className="btn-accent">
               ⬇ Ajan İndir
             </button>
-            <a href={`${API_BASE}/api/reports/devices.csv`} className="btn-dark" style={{ textDecoration: "none", borderColor: "#2563eb", color: "#60a5fa" }}>
+            <a
+              href={`${API_BASE}/api/reports/devices.csv?${authTokenParam}${companyFilter ? `&customerToken=${encodeURIComponent(companyFilter)}` : ""}`}
+              className="btn-dark"
+              style={{ textDecoration: "none", borderColor: "#2563eb", color: "#60a5fa" }}
+            >
               ⬇ CSV
             </a>
-            <span style={{ fontSize: 12, color: "#a1a1aa" }}>🌐 TR</span>
             <button onClick={() => setActiveView("alarms")} className="btn-dark" style={{ position: "relative", padding: "6px 10px" }}>
               🔔
               {alerts.length > 0 && (
@@ -217,8 +296,14 @@ export default function ControlPanelPage() {
                 </span>
               )}
             </button>
-            <div style={{ width: 30, height: 30, borderRadius: "50%", background: "#2563eb", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>
-              BT
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div style={{ width: 30, height: 30, borderRadius: "50%", background: isSuperAdmin ? "#ea580c" : "#2563eb", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 700 }}>
+                {isSuperAdmin ? "SA" : "FY"}
+              </div>
+              <div style={{ fontSize: 12, lineHeight: 1.2 }}>
+                <div style={{ color: "#fafafa", fontWeight: 600 }}>{user.fullName}</div>
+                <div style={{ color: "#71717a", fontSize: 10.5 }}>{isSuperAdmin ? "Süper Admin" : "Firma Yöneticisi"}</div>
+              </div>
             </div>
           </div>
         </header>
@@ -449,7 +534,7 @@ export default function ControlPanelPage() {
           {activeView === "vault" && <VaultView apiBase={API_BASE} items={vaultItems} onReload={loadAll} />}
 
           {(activeView === "organizations" || activeView === "licenses" || activeView === "warranties" || activeView === "reports") && (
-            <OrganizationsAndLicensesView apiBase={API_BASE} orgs={orgs} warranties={warranties} licenses={licenses} onReload={loadAll} />
+            <OrganizationsAndLicensesView apiBase={API_BASE} isSuperAdmin={isSuperAdmin} orgs={orgs} warranties={warranties} licenses={licenses} onReload={loadAll} />
           )}
 
           {(activeView === "desk" || activeView === "network-devices" || activeView === "deployment" || activeView === "updates") && (

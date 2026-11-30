@@ -91,6 +91,8 @@ public sealed record DeviceSummaryDto
     public string DeviceId { get; init; } = string.Empty;
     public string RemoteId { get; init; } = string.Empty;
     public string Hostname { get; init; } = string.Empty;
+    public string CustomerToken { get; init; } = string.Empty;
+    public string CompanyName { get; init; } = string.Empty;
     public string OsName { get; init; } = string.Empty;
     public string ActiveUser { get; init; } = string.Empty;
     public string AgentVersion { get; init; } = "1.0.0";

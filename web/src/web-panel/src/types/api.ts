@@ -1,3 +1,13 @@
+export interface AuthUser {
+  id: string;
+  email: string;
+  fullName: string;
+  role: "SuperAdmin" | "CompanyAdmin";
+  orgId?: string | null;
+  orgName?: string | null;
+  customerToken?: string | null;
+}
+
 export interface DiskInfo {
   name: string;
   fileSystem: string;
@@ -28,6 +38,8 @@ export interface HardwareInventory {
   deviceId: string;
   remoteId: string;
   hostname: string;
+  customerToken?: string;
+  companyName?: string;
   osName: string;
   osVersion: string;
   osProductKey?: string;
@@ -54,6 +66,8 @@ export interface DeviceSummary {
   deviceId: string;
   remoteId: string;
   hostname: string;
+  customerToken?: string;
+  companyName?: string;
   osName: string;
   activeUser: string;
   agentVersion: string;

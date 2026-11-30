@@ -6,19 +6,21 @@ using Shared.Contracts.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<AlertEngine>();
+builder.Services.AddSingleton<TenantLicenseService>();
 builder.Services.AddSingleton<DeviceStore>();
 builder.Services.AddSingleton<RemoteSessionManager>();
 builder.Services.AddSingleton<CredentialVaultService>();
 builder.Services.AddSingleton<AssetManagementService>();
-builder.Services.AddSingleton<TenantLicenseService>();
 builder.Services.AddSingleton<EnterpriseSecurityService>();
+
 builder.Services.AddSignalR(options =>
 {
-    // Allow JPEG screen frames and file transfer chunks up to 10 MB
     options.MaximumReceiveMessageSize = 10 * 1024 * 1024;
     options.EnableDetailedErrors = true;
 });
+
 var corsOriginsRaw = Environment.GetEnvironmentVariable("CORS_ORIGINS");
 builder.Services.AddCors(options =>
 {
@@ -26,73 +28,190 @@ builder.Services.AddCors(options =>
     {
         policy.AllowAnyHeader().AllowAnyMethod().AllowCredentials();
         if (string.IsNullOrWhiteSpace(corsOriginsRaw) || corsOriginsRaw == "*")
-        {
             policy.SetIsOriginAllowed(_ => true);
-        }
         else
-        {
-            var origins = corsOriginsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            policy.WithOrigins(origins);
-        }
+            policy.WithOrigins(corsOriginsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
     });
 });
 
 var app = builder.Build();
 app.UseCors();
 
+static (AuthUserDto? User, string? EffectiveToken) ResolveScope(HttpContext ctx, AuthService auth, string? requestedToken = null)
+{
+    var header = ctx.Request.Headers.Authorization.FirstOrDefault()
+                 ?? ctx.Request.Query["authToken"].FirstOrDefault();
+    var user = auth.ValidateToken(header);
+    if (user is null) return (null, null);
+
+    // CompanyAdmin is ALWAYS strictly locked to their own company's CustomerToken
+    var effectiveToken = string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
+        ? (string.IsNullOrWhiteSpace(requestedToken) ? null : requestedToken.Trim())
+        : user.CustomerToken;
+
+    return (user, effectiveToken);
+}
+
+// --- Health & Auth ---
 app.MapGet("/api/health", () => Results.Ok(new
 {
     status = "ok",
-    service = "ITPlatform.Backend",
+    service = "BT-Takip.Backend",
     timestampUtc = DateTime.UtcNow
 }));
 
-app.MapGet("/api/devices", (DeviceStore store) => Results.Ok(store.GetDeviceSummaries()));
-
-app.MapGet("/api/activity", (DeviceStore store) => Results.Ok(store.GetActivityHistory()));
-
-app.MapGet("/api/devices/{deviceId}", (string deviceId, DeviceStore store) =>
+app.MapPost("/api/auth/login", (LoginRequestDto req, AuthService auth) =>
 {
-    var device = store.GetDevice(deviceId);
+    var result = auth.Authenticate(req.Email, req.Password);
+    return result is null
+        ? Results.Unauthorized()
+        : Results.Ok(new { token = result.Value.Token, user = result.Value.User });
+});
+
+app.MapGet("/api/auth/me", (HttpContext ctx, AuthService auth) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(user);
+});
+
+// --- Multi-Tenant Companies (SuperAdmin creates companies + company admin logins) ---
+app.MapGet("/api/organizations", (HttpContext ctx, AuthService auth, TenantLicenseService tenants) =>
+{
+    var (user, effectiveToken) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+
+    var all = tenants.GetOrganizations();
+    var visible = string.IsNullOrWhiteSpace(effectiveToken)
+        ? all
+        : all.Where(o => o.CustomerToken == effectiveToken).ToList();
+    return Results.Ok(visible);
+});
+
+app.MapPost("/api/organizations/with-admin", (
+    HttpContext ctx,
+    CreateCompanyWithAdminDto req,
+    AuthService auth,
+    TenantLicenseService tenants) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
+        return Results.Forbid();
+
+    var org = tenants.CreateOrganization(new OrganizationDto
+    {
+        Name = req.CompanyName.Trim(),
+        RoleType = "Customer",
+        PlanTier = req.PlanTier,
+        MaxDevices = req.MaxDevices > 0 ? req.MaxDevices : 25
+    });
+
+    var companyAdmin = auth.RegisterUser(new AuthUserDto
+    {
+        Email = req.AdminEmail.Trim(),
+        FullName = string.IsNullOrWhiteSpace(req.AdminFullName) ? $"{org.Name} Yöneticisi" : req.AdminFullName.Trim(),
+        Role = "CompanyAdmin",
+        OrgId = org.Id,
+        OrgName = org.Name,
+        CustomerToken = org.CustomerToken
+    }, req.AdminPassword);
+
+    return Results.Created($"/api/organizations/{org.Id}", new { organization = org, adminUser = companyAdmin });
+});
+
+app.MapGet("/api/users", (HttpContext ctx, AuthService auth) =>
+{
+    var (user, effectiveToken) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(auth.ListUsers(effectiveToken));
+});
+
+// --- Devices (Strictly Tenant-Scoped) ---
+app.MapGet("/api/devices", (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(store.GetDeviceSummaries(scope));
+});
+
+app.MapGet("/api/activity", (HttpContext ctx, AuthService auth, DeviceStore store) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(store.GetActivityHistory());
+});
+
+app.MapGet("/api/devices/{deviceId}", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var device = store.GetDevice(deviceId, scope);
     return device is null ? Results.NotFound() : Results.Ok(device);
 });
 
-app.MapGet("/api/devices/{deviceId}/history", (string deviceId, DeviceStore store) =>
-    Results.Ok(store.GetDeviceHistory(deviceId)));
-
-app.MapPatch("/api/devices/{deviceId}/meta", (string deviceId, DeviceMetaUpdateDto meta, DeviceStore store) =>
+app.MapGet("/api/devices/{deviceId}/history", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store) =>
 {
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    return Results.Ok(store.GetDeviceHistory(deviceId));
+});
+
+app.MapGet("/api/devices/{deviceId}/monitoring", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    var mon = store.GetDeviceMonitoring(deviceId);
+    return mon is null ? Results.NotFound() : Results.Ok(mon);
+});
+
+app.MapPatch("/api/devices/{deviceId}/meta", (string deviceId, DeviceMetaUpdateDto meta, HttpContext ctx, AuthService auth, DeviceStore store) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
     var updated = store.UpdateDeviceMeta(deviceId, meta);
     return updated is null ? Results.NotFound() : Results.Ok(updated);
 });
 
 app.MapPost("/api/devices/{deviceId}/refresh", async (
     string deviceId,
+    HttpContext ctx,
+    AuthService auth,
     DeviceStore store,
     IHubContext<AgentHub, IAgentClient> hub) =>
 {
-    var device = store.GetDevice(deviceId);
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var device = store.GetDevice(deviceId, scope);
     if (device is null || !device.IsOnline)
-        return Results.NotFound(new { error = "Cihaz çevrimdışı veya bulunamadı." });
+        return Results.NotFound(new { error = "Cihaz çevrimdışı veya yetkiniz yok." });
 
-    var connId = store.FindConnectionByRemoteId(device.RemoteId);
+    var connId = store.FindConnectionByRemoteId(device.RemoteId, scope);
     if (connId is not null)
         await hub.Clients.Client(connId).RequestInventoryRefresh();
 
     return Results.Accepted();
 });
 
-app.MapGet("/api/remote/sessions", (RemoteSessionManager sessions) =>
-    Results.Ok(sessions.GetActiveSessions()));
+// --- Remote Desk (Strictly Tenant-Scoped) ---
+app.MapGet("/api/remote/sessions", (HttpContext ctx, AuthService auth, RemoteSessionManager sessions) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(sessions.GetActiveSessions());
+});
 
 app.MapPost("/api/remote/connect", async (
     RemoteSessionRequestDto request,
+    HttpContext ctx,
+    AuthService auth,
     DeviceStore store,
     IHubContext<AgentHub, IAgentClient> hub) =>
 {
-    var targetConn = store.FindConnectionByRemoteId(request.TargetRemoteId);
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+
+    var targetConn = store.FindConnectionByRemoteId(request.TargetRemoteId, scope);
     if (targetConn is null)
-        return Results.NotFound(new { error = "Hedef cihaz çevrimdışı veya Remote ID geçersiz." });
+        return Results.NotFound(new { error = "Hedef cihaz çevrimdışı veya firmanıza ait değil." });
 
     await hub.Clients.Client(targetConn).StartRemoteSession(request);
     return Results.Ok(new
@@ -103,25 +222,65 @@ app.MapPost("/api/remote/connect", async (
     });
 });
 
-app.MapGet("/api/devices/{deviceId}/monitoring", (string deviceId, DeviceStore store) =>
+// --- Alerts & Security (Tenant-Scoped by visible devices) ---
+app.MapGet("/api/alerts", (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store, AlertEngine alerts) =>
 {
-    var mon = store.GetDeviceMonitoring(deviceId);
-    return mon is null ? Results.NotFound() : Results.Ok(mon);
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    var visibleIds = store.GetDeviceSummaries(scope).Select(d => d.DeviceId).ToHashSet();
+    var list = string.IsNullOrWhiteSpace(scope)
+        ? alerts.GetAlerts()
+        : alerts.GetAlerts().Where(a => visibleIds.Contains(a.DeviceId)).ToList();
+    return Results.Ok(list);
 });
 
-app.MapGet("/api/alerts", (AlertEngine alerts) => Results.Ok(alerts.GetAlerts()));
+app.MapGet("/api/alert-rules", (HttpContext ctx, AuthService auth, AlertEngine alerts) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(alerts.GetRules());
+});
 
-app.MapGet("/api/alert-rules", (AlertEngine alerts) => Results.Ok(alerts.GetRules()));
+app.MapPost("/api/alert-rules", (AlertRuleConfigDto rule, HttpContext ctx, AuthService auth, AlertEngine alerts) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(alerts.UpsertRule(rule));
+});
 
-app.MapPost("/api/alert-rules", (AlertRuleConfigDto rule, AlertEngine alerts) =>
-    Results.Ok(alerts.UpsertRule(rule)));
+app.MapDelete("/api/alert-rules/{id}", (string id, HttpContext ctx, AuthService auth, AlertEngine alerts) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return alerts.DeleteRule(id) ? Results.NoContent() : Results.NotFound();
+});
 
-app.MapDelete("/api/alert-rules/{id}", (string id, AlertEngine alerts) =>
-    alerts.DeleteRule(id) ? Results.NoContent() : Results.NotFound());
+app.MapGet("/api/security/events", (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store, AlertEngine alerts) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    var visibleIds = store.GetDeviceSummaries(scope).Select(d => d.DeviceId).ToHashSet();
+    var list = string.IsNullOrWhiteSpace(scope)
+        ? alerts.GetSecurityEvents()
+        : alerts.GetSecurityEvents().Where(e => visibleIds.Contains(e.DeviceId)).ToList();
+    return Results.Ok(list);
+});
 
-app.MapGet("/api/security/events", (AlertEngine alerts) => Results.Ok(alerts.GetSecurityEvents()));
+app.MapGet("/api/compliance/cve/{deviceId}", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store, EnterpriseSecurityService sec) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var device = store.GetDevice(deviceId, scope);
+    return device is null ? Results.NotFound() : Results.Ok(sec.EvaluateCompliance(device));
+});
 
-app.MapGet("/api/tickets", (DeviceStore store) => Results.Ok(store.GetTickets()));
+// --- Tickets, Assets, Warranties, Licenses, Vault ---
+app.MapGet("/api/tickets", (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    if (string.IsNullOrWhiteSpace(scope)) return Results.Ok(store.GetTickets());
+    var visibleIds = store.GetDeviceSummaries(scope).Select(d => d.DeviceId).ToHashSet();
+    return Results.Ok(store.GetTickets().Where(t => string.IsNullOrWhiteSpace(t.DeviceId) || visibleIds.Contains(t.DeviceId)).ToList());
+});
 
 app.MapPost("/api/tickets", (TicketDto ticket, DeviceStore store) =>
 {
@@ -129,27 +288,41 @@ app.MapPost("/api/tickets", (TicketDto ticket, DeviceStore store) =>
     return Results.Created($"/api/tickets/{created.Id}", created);
 });
 
-app.MapPatch("/api/tickets/{id}/status", (string id, TicketStatusUpdateDto body, DeviceStore store) =>
+app.MapPatch("/api/tickets/{id}/status", (string id, TicketStatusUpdateDto body, HttpContext ctx, AuthService auth, DeviceStore store) =>
 {
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
     var updated = store.UpdateTicketStatus(id, body.Status);
     return updated is null ? Results.NotFound() : Results.Ok(updated);
 });
 
-// --- Phase 4: Manual Assets, 50x25mm SVG Label & 30-Day Recycle Bin ---
-app.MapGet("/api/assets", (bool? deleted, AssetManagementService assets) =>
-    Results.Ok(assets.GetAssets(deleted == true)));
-
-app.MapPost("/api/assets", (ManualAssetDto asset, AssetManagementService assets) =>
+app.MapGet("/api/assets", (bool? deleted, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
 {
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(assets.GetAssets(deleted == true));
+});
+
+app.MapPost("/api/assets", (ManualAssetDto asset, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
     var created = assets.AddAsset(asset);
     return Results.Created($"/api/assets/{created.Id}", created);
 });
 
-app.MapDelete("/api/assets/{id}", (string id, AssetManagementService assets) =>
-    assets.SoftDeleteAsset(id) ? Results.NoContent() : Results.NotFound());
+app.MapDelete("/api/assets/{id}", (string id, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return assets.SoftDeleteAsset(id) ? Results.NoContent() : Results.NotFound();
+});
 
-app.MapPost("/api/assets/{id}/restore", (string id, AssetManagementService assets) =>
-    assets.RestoreAsset(id) ? Results.Ok(new { restored = true }) : Results.NotFound());
+app.MapPost("/api/assets/{id}/restore", (string id, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return assets.RestoreAsset(id) ? Results.Ok(new { restored = true }) : Results.NotFound();
+});
 
 app.MapGet("/api/assets/{id}/label.svg", (string id, AssetManagementService assets) =>
 {
@@ -157,97 +330,68 @@ app.MapGet("/api/assets/{id}/label.svg", (string id, AssetManagementService asse
     return svg is null ? Results.NotFound() : Results.Content(svg, "image/svg+xml");
 });
 
-// --- Phase 4: Warranties & Software Licenses ---
-app.MapGet("/api/warranties", (AssetManagementService assets) => Results.Ok(assets.GetWarranties()));
-app.MapGet("/api/warranties/expiring", (AssetManagementService assets) => Results.Ok(assets.GetExpiringWarranties(30)));
-app.MapPost("/api/warranties", (WarrantyRecordDto w, AssetManagementService assets) => Results.Ok(assets.AddWarranty(w)));
-
-app.MapGet("/api/licenses", (AssetManagementService assets) => Results.Ok(assets.GetLicenses()));
-app.MapPost("/api/licenses", (SoftwareLicenseDto lic, AssetManagementService assets) => Results.Ok(assets.AddLicense(lic)));
-
-// --- Phase 4: AES-256-GCM Credential Vault ---
-app.MapGet("/api/vault", (CredentialVaultService vault) => Results.Ok(vault.ListCredentials()));
-app.MapPost("/api/vault", (CreateCredentialRequestDto req, CredentialVaultService vault) => Results.Ok(vault.AddCredential(req)));
-app.MapPost("/api/vault/{id}/reveal", (string id, CredentialVaultService vault) =>
+app.MapGet("/api/warranties", (HttpContext ctx, AuthService auth, AssetManagementService assets) =>
 {
-    var revealed = vault.RevealSecret(id, "Admin");
-    return revealed is null
-        ? Results.NotFound()
-        : Results.Ok(new { revealed.Value.Summary, secret = revealed.Value.PlainSecret });
-});
-app.MapDelete("/api/vault/{id}", (string id, CredentialVaultService vault) =>
-    vault.DeleteCredential(id) ? Results.NoContent() : Results.NotFound());
-app.MapGet("/api/vault/audit", (CredentialVaultService vault) => Results.Ok(vault.GetAuditLog()));
-
-// --- Phase 4: Software Deployment & Smart Groups ---
-app.MapGet("/api/packages", (AssetManagementService assets) => Results.Ok(assets.GetPackages()));
-app.MapPost("/api/packages", (SoftwarePackageDto pkg, AssetManagementService assets) => Results.Ok(assets.AddPackage(pkg)));
-app.MapPost("/api/packages/{packageId}/deploy/{deviceId}", async (
-    string packageId,
-    string deviceId,
-    AssetManagementService assets,
-    DeviceStore store,
-    IHubContext<AgentHub, IAgentClient> hub) =>
-{
-    var pkg = assets.GetPackage(packageId);
-    var device = store.GetDevice(deviceId);
-    if (pkg is null || device is null || !device.IsOnline)
-        return Results.NotFound(new { error = "Paket bulunamadı veya hedef cihaz çevrimdışı." });
-
-    var connId = store.FindConnectionByRemoteId(device.RemoteId);
-    if (connId is null) return Results.NotFound();
-
-    var cmd = new SoftwareDeploymentCommandDto
-    {
-        PackageId = pkg.Id,
-        PackageName = pkg.Name,
-        InstallCommand = pkg.InstallCommand
-    };
-    await hub.Clients.Client(connId).DeploySoftwarePackage(cmd);
-    return Results.Accepted(value: cmd);
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(assets.GetWarranties());
 });
 
-app.MapGet("/api/smart-groups", (AssetManagementService assets) => Results.Ok(assets.GetSmartGroups()));
-app.MapPost("/api/smart-groups", (SmartGroupDto group, AssetManagementService assets) => Results.Ok(assets.AddSmartGroup(group)));
+app.MapPost("/api/warranties", (WarrantyRecordDto w, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(assets.AddWarranty(w));
+});
 
-// --- Phase 4: CSV Reports ---
-app.MapGet("/api/reports/devices.csv", (DeviceStore store, AssetManagementService assets) =>
-    Results.File(assets.ExportDevicesCsv(store.GetDeviceSummaries()), "text/csv", "cihaz-envanteri.csv"));
+app.MapGet("/api/licenses", (HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(assets.GetLicenses());
+});
 
-app.MapGet("/api/reports/warranties.csv", (AssetManagementService assets) =>
-    Results.File(assets.ExportWarrantiesCsv(), "text/csv", "garanti-raporu.csv"));
+app.MapPost("/api/licenses", (SoftwareLicenseDto lic, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(assets.AddLicense(lic));
+});
 
-// --- Phase 5: Multi-Tenant Organizations & 5-Tier License Matrix ---
+app.MapGet("/api/vault", (HttpContext ctx, AuthService auth, CredentialVaultService vault) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(vault.ListCredentials());
+});
+
+app.MapPost("/api/vault", (CreateCredentialRequestDto req, HttpContext ctx, AuthService auth, CredentialVaultService vault) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(vault.AddCredential(req));
+});
+
+app.MapPost("/api/vault/{id}/reveal", (string id, HttpContext ctx, AuthService auth, CredentialVaultService vault) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var revealed = vault.RevealSecret(id, user.Email);
+    return revealed is null ? Results.NotFound() : Results.Ok(new { revealed.Value.Summary, secret = revealed.Value.PlainSecret });
+});
+
+// --- CSV Reports (Tenant-Scoped) ---
+app.MapGet("/api/reports/devices.csv", (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store, AssetManagementService assets) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.File(assets.ExportDevicesCsv(store.GetDeviceSummaries(scope)), "text/csv", "cihaz-envanteri.csv");
+});
+
+app.MapGet("/api/reports/warranties.csv", (HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return Results.File(assets.ExportWarrantiesCsv(), "text/csv", "garanti-raporu.csv");
+});
+
+// --- Plans & Downloads ---
 app.MapGet("/api/plans", (TenantLicenseService tenants) => Results.Ok(tenants.PlanMatrix));
 
-app.MapGet("/api/organizations", (TenantLicenseService tenants) => Results.Ok(tenants.GetOrganizations()));
-
-app.MapPost("/api/organizations", (OrganizationDto org, TenantLicenseService tenants) =>
-{
-    var created = tenants.CreateOrganization(org);
-    return Results.Created($"/api/organizations/{created.Id}", created);
-});
-
-// --- Phase 5: RBAC + TOTP 2FA ---
-app.MapPost("/api/auth/2fa/setup", (string email, EnterpriseSecurityService sec) =>
-    Results.Ok(sec.SetupTwoFactor(email)));
-
-app.MapPost("/api/auth/2fa/verify", (TwoFactorVerifyRequestDto req, EnterpriseSecurityService sec) =>
-    Results.Ok(new { verified = sec.VerifyTwoFactorCode(req.Email, req.Code) }));
-
-// --- Phase 5: CVE & Compliance + Ransomware Protection ---
-app.MapGet("/api/compliance/cve/{deviceId}", (string deviceId, DeviceStore store, EnterpriseSecurityService sec) =>
-{
-    var device = store.GetDevice(deviceId);
-    return device is null ? Results.NotFound() : Results.Ok(sec.EvaluateCompliance(device));
-});
-
-app.MapGet("/api/security/ransomware", (EnterpriseSecurityService sec) => Results.Ok(sec.GetRansomwareAlerts()));
-
-app.MapPost("/api/security/ransomware/report", (RansomwareAlertDto alert, EnterpriseSecurityService sec) =>
-    Results.Created($"/api/security/ransomware/{alert.Id}", sec.RecordRansomwareAlert(alert)));
-
-// --- Desktop Installer Downloads (Coolify /app/releases volume) ---
 var releasesDir = Environment.GetEnvironmentVariable("RELEASES_DIR")
                   ?? Path.Combine(AppContext.BaseDirectory, "releases");
 Directory.CreateDirectory(releasesDir);
@@ -266,24 +410,18 @@ app.MapGet("/api/downloads/manifest", () =>
     {
         var fullPath = Path.Combine(releasesDir, p.fileName);
         var exists = File.Exists(fullPath);
-        var sizeBytes = exists ? new FileInfo(fullPath).Length : 0L;
         return new
         {
             p.id,
             p.label,
             p.fileName,
             available = exists,
-            sizeBytes,
+            sizeBytes = exists ? new FileInfo(fullPath).Length : 0L,
             downloadUrl = $"/api/downloads/{p.id}"
         };
     });
 
-    return Results.Ok(new
-    {
-        version = "1.1.0",
-        releasesDir,
-        items
-    });
+    return Results.Ok(new { version = "1.1.0", items });
 });
 
 app.MapGet("/api/downloads/{platform}", (string platform) =>
@@ -296,12 +434,9 @@ app.MapGet("/api/downloads/{platform}", (string platform) =>
         "linux-x64" => "ITPlatform-Desktop-linux-x64.tar.gz",
         _ => null
     };
-
-    if (fileName is null) return Results.BadRequest(new { error = "Geçersiz platform." });
+    if (fileName is null) return Results.BadRequest();
     var fullPath = Path.Combine(releasesDir, fileName);
-    if (!File.Exists(fullPath))
-        return Results.NotFound(new { error = $"'{fileName}' henüz sunucuya yüklenmedi. GitHub Actions çıktısını /app/releases klasörüne yükleyin." });
-
+    if (!File.Exists(fullPath)) return Results.NotFound(new { error = $"'{fileName}' henüz sunucuya yüklenmedi." });
     return Results.File(fullPath, "application/octet-stream", fileName);
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { authFetch } from "../lib/authFetch";
 import { AlertEvent, AlertRule, ComplianceReport, DeviceSummary, SecurityEvent } from "../types/api";
 
 export function AlarmsView({
@@ -30,7 +31,7 @@ export function AlarmsView({
   const createRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await fetch(`${apiBase}/api/alert-rules`, {
+    await authFetch(`${apiBase}/api/alert-rules`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -49,7 +50,7 @@ export function AlarmsView({
   };
 
   const deleteRule = async (id: string) => {
-    await fetch(`${apiBase}/api/alert-rules/${id}`, { method: "DELETE" });
+    await authFetch(`${apiBase}/api/alert-rules/${id}`, { method: "DELETE" });
     onReload();
   };
 
@@ -205,7 +206,7 @@ export function SecurityComplianceView({
     try {
       const results = await Promise.all(
         devices.map(async (d) => {
-          const r = await fetch(`${apiBase}/api/compliance/cve/${d.deviceId}`);
+          const r = await authFetch(`${apiBase}/api/compliance/cve/${d.deviceId}`);
           return r.ok ? ((await r.json()) as ComplianceReport) : null;
         })
       );
