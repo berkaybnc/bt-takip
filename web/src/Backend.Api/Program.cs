@@ -19,6 +19,7 @@ builder.Services.AddSingleton<RemoteSessionManager>();
 builder.Services.AddSingleton<CredentialVaultService>();
 builder.Services.AddSingleton<AssetManagementService>();
 builder.Services.AddSingleton<EnterpriseSecurityService>();
+builder.Services.AddSingleton<AgentSettingsService>();
 
 builder.Services.AddSignalR(options =>
 {
@@ -184,6 +185,28 @@ app.MapPatch("/api/devices/{deviceId}/company", (string deviceId, DeviceCompanyA
     if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)) return Results.Forbid();
     var updated = store.AssignCompany(deviceId, body.CustomerToken ?? string.Empty);
     return updated is null ? Results.NotFound() : Results.Ok(updated);
+});
+
+// --- Agent Security & Behavior Settings (Per-Tenant Persisted) ---
+app.MapGet("/api/agent-settings", (HttpContext ctx, string? customerToken, AuthService auth, AgentSettingsService settings) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(settings.GetSettings(scope));
+});
+
+app.MapPut("/api/agent-settings", (HttpContext ctx, string? customerToken, AgentSettingsUpdateDto body, AuthService auth, AgentSettingsService settings) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(settings.UpdateSettings(scope, body));
+});
+
+app.MapPost("/api/agent-settings/uninstall-password", (HttpContext ctx, string? customerToken, UninstallPasswordRequestDto body, AuthService auth, AgentSettingsService settings) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(settings.SetUninstallPassword(scope, body.Password));
 });
 
 app.MapPost("/api/devices/{deviceId}/refresh", async (
