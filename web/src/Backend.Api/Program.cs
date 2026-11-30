@@ -394,13 +394,15 @@ app.MapGet("/api/plans", (TenantLicenseService tenants) => Results.Ok(tenants.Pl
 
 var releasesDir = Environment.GetEnvironmentVariable("RELEASES_DIR")
                   ?? Path.Combine(AppContext.BaseDirectory, "releases");
+var githubReleaseBase = Environment.GetEnvironmentVariable("RELEASES_BASE_URL")
+                        ?? "https://github.com/Medicom-Bilisim/bt-takip/releases/latest/download";
 Directory.CreateDirectory(releasesDir);
 
 app.MapGet("/api/downloads/manifest", () =>
 {
     var platforms = new[]
     {
-        new { id = "win-x64", label = "Windows (64-bit)", fileName = "ITPlatform-Desktop-win-x64.zip" },
+        new { id = "win-x64", label = "Windows (64-bit) — Masaüstü & Ajan", fileName = "ITPlatform-Desktop-win-x64.zip" },
         new { id = "osx-arm64", label = "macOS (Apple Silicon)", fileName = "ITPlatform-Desktop-osx-arm64.zip" },
         new { id = "osx-x64", label = "macOS (Intel)", fileName = "ITPlatform-Desktop-osx-x64.zip" },
         new { id = "linux-x64", label = "Linux (x64)", fileName = "ITPlatform-Desktop-linux-x64.tar.gz" }
@@ -409,14 +411,14 @@ app.MapGet("/api/downloads/manifest", () =>
     var items = platforms.Select(p =>
     {
         var fullPath = Path.Combine(releasesDir, p.fileName);
-        var exists = File.Exists(fullPath);
+        var localExists = File.Exists(fullPath);
         return new
         {
             p.id,
             p.label,
             p.fileName,
-            available = exists,
-            sizeBytes = exists ? new FileInfo(fullPath).Length : 0L,
+            available = true,
+            sizeBytes = localExists ? new FileInfo(fullPath).Length : 0L,
             downloadUrl = $"/api/downloads/{p.id}"
         };
     });
@@ -436,8 +438,10 @@ app.MapGet("/api/downloads/{platform}", (string platform) =>
     };
     if (fileName is null) return Results.BadRequest();
     var fullPath = Path.Combine(releasesDir, fileName);
-    if (!File.Exists(fullPath)) return Results.NotFound(new { error = $"'{fileName}' henüz sunucuya yüklenmedi." });
-    return Results.File(fullPath, "application/octet-stream", fileName);
+    if (File.Exists(fullPath))
+        return Results.File(fullPath, "application/octet-stream", fileName);
+
+    return Results.Redirect($"{githubReleaseBase.TrimEnd('/')}/{fileName}");
 });
 
 app.MapGet("/api/downloads/config", (string? token, HttpContext ctx) =>

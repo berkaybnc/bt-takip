@@ -14,10 +14,29 @@ public sealed class Worker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var serverUrl = configuration["Agent:ServerUrl"] ?? "http://localhost:5100";
-        var customerToken = configuration["Agent:CustomerToken"] ?? "demo-org-token";
+        var serverUrl = configuration["Agent:ServerUrl"] ?? "https://envanter.medicom.net.tr";
+        var customerToken = configuration["Agent:CustomerToken"] ?? "";
         var telemetrySeconds = configuration.GetValue("Agent:TelemetryIntervalSeconds", 10);
         var tickCount = 0;
+
+        // Auto-load agent-config.json placed next to the executable
+        try
+        {
+            var cfgPath = Path.Combine(AppContext.BaseDirectory, "agent-config.json");
+            if (File.Exists(cfgPath))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(cfgPath));
+                if (doc.RootElement.TryGetProperty("ServerUrl", out var urlProp) && !string.IsNullOrWhiteSpace(urlProp.GetString()))
+                    serverUrl = urlProp.GetString()!.Trim();
+                if (doc.RootElement.TryGetProperty("CustomerToken", out var tokProp) && !string.IsNullOrWhiteSpace(tokProp.GetString()))
+                    customerToken = tokProp.GetString()!.Trim();
+                logger.LogInformation("Loaded external agent-config.json: Server={ServerUrl}", serverUrl);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Could not parse agent-config.json: {Message}", ex.Message);
+        }
 
         logger.LogInformation("IT Platform Agent starting. DeviceId={DeviceId}, RemoteId={RemoteId}, Server={ServerUrl}",
             collector.DeviceId, collector.RemoteId, serverUrl);

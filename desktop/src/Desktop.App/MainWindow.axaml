@@ -149,11 +149,11 @@
                                 <Grid ColumnDefinitions="*,12,*">
                                     <StackPanel Grid.Column="0" Spacing="4">
                                         <TextBlock Text="Sunucu URL" FontSize="12" Foreground="#A1A1AA"/>
-                                        <TextBox x:Name="ServerUrlBox" Text="http://localhost:5100" Background="#141417" BorderBrush="#2E2E33"/>
+                                        <TextBox x:Name="ServerUrlBox" Text="https://envanter.medicom.net.tr" Background="#141417" BorderBrush="#2E2E33"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Spacing="4">
                                         <TextBlock Text="Kurum Token (Customer Token)" FontSize="12" Foreground="#A1A1AA"/>
-                                        <TextBox x:Name="CustomerTokenBox" Text="demo-org-token" Background="#141417" BorderBrush="#2E2E33"/>
+                                        <TextBox x:Name="CustomerTokenBox" Text="" Watermark="Firma CustomerToken" Background="#141417" BorderBrush="#2E2E33"/>
                                     </StackPanel>
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="10">
