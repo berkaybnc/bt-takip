@@ -28,14 +28,14 @@ jobs:
             archive: ITPlatform-Agent-win-x64.zip
           - os: macos-14
             rid: osx-arm64
-            project: desktop/src/Desktop.App/Desktop.App.csproj
+            project: desktop/src/Agent.Service/Agent.Service.csproj
             upload_id: osx-arm64
-            archive: ITPlatform-Desktop-osx-arm64.zip
+            archive: ITPlatform-Agent-osx-arm64.zip
           - os: macos-13
             rid: osx-x64
-            project: desktop/src/Desktop.App/Desktop.App.csproj
+            project: desktop/src/Agent.Service/Agent.Service.csproj
             upload_id: osx-x64
-            archive: ITPlatform-Desktop-osx-x64.zip
+            archive: ITPlatform-Agent-osx-x64.zip
           - os: ubuntu-latest
             rid: linux-x64
             project: desktop/src/Desktop.App/Desktop.App.csproj
@@ -66,6 +66,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: Compress-Archive -Path dist/${{ matrix.upload_id }}/* -DestinationPath ${{ matrix.archive }}
+
+      - name: Include macOS Service Scripts
+        if: runner.os == 'macOS'
+        run: |
+          cp desktop/scripts/*.command dist/${{ matrix.upload_id }}/
+          chmod +x dist/${{ matrix.upload_id }}/*.command dist/${{ matrix.upload_id }}/Agent.Service
 
       - name: Package (macOS)
         if: runner.os == 'macOS'

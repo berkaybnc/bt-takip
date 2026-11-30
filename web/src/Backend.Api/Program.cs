@@ -543,9 +543,9 @@ app.MapGet("/api/downloads/manifest", () =>
     var platforms = new[]
     {
         new { id = "win-x64", label = "Windows (64-bit) — Masaüstü & Desk", fileName = "ITPlatform-Desktop-win-x64.zip" },
-        new { id = "win-x64-agent", label = "Windows (64-bit) — Sadece Ajan", fileName = "ITPlatform-Agent-win-x64.zip" },
-        new { id = "osx-arm64", label = "macOS (Apple Silicon)", fileName = "ITPlatform-Desktop-osx-arm64.zip" },
-        new { id = "osx-x64", label = "macOS (Intel)", fileName = "ITPlatform-Desktop-osx-x64.zip" },
+        new { id = "win-x64-agent", label = "Windows (64-bit) — Sadece Ajan (Servis)", fileName = "ITPlatform-Agent-win-x64.zip" },
+        new { id = "osx-arm64", label = "macOS (Apple Silicon M1–M4) — Ajan Servisi", fileName = "ITPlatform-Agent-osx-arm64.zip" },
+        new { id = "osx-x64", label = "macOS (Intel) — Ajan Servisi", fileName = "ITPlatform-Agent-osx-x64.zip" },
         new { id = "linux-x64", label = "Linux (x64)", fileName = "ITPlatform-Desktop-linux-x64.tar.gz" }
     };
 
@@ -571,8 +571,8 @@ static string? ResolveReleaseFileName(string platform) => platform switch
 {
     "win-x64" => "ITPlatform-Desktop-win-x64.zip",
     "win-x64-agent" => "ITPlatform-Agent-win-x64.zip",
-    "osx-arm64" => "ITPlatform-Desktop-osx-arm64.zip",
-    "osx-x64" => "ITPlatform-Desktop-osx-x64.zip",
+    "osx-arm64" => "ITPlatform-Agent-osx-arm64.zip",
+    "osx-x64" => "ITPlatform-Agent-osx-x64.zip",
     "linux-x64" => "ITPlatform-Desktop-linux-x64.tar.gz",
     _ => null
 };
