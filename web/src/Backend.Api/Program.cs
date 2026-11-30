@@ -453,10 +453,21 @@ app.MapGet("/api/downloads/{platform}", (string platform) =>
 
 app.MapPost("/api/downloads/upload/{platform}", async (string platform, HttpContext ctx, AuthService auth) =>
 {
-    var (user, _) = ResolveScope(ctx, auth);
-    if (user is null) return Results.Unauthorized();
-    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
-        return Results.Forbid();
+    var deployKeyEnv = Environment.GetEnvironmentVariable("DEPLOY_UPLOAD_KEY");
+    var deployKeyHeader = ctx.Request.Headers["X-Deploy-Key"].FirstOrDefault();
+    var authorizedByDeployKey = !string.IsNullOrWhiteSpace(deployKeyEnv) &&
+                                !string.IsNullOrWhiteSpace(deployKeyHeader) &&
+                                System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                                    System.Text.Encoding.UTF8.GetBytes(deployKeyEnv.Trim()),
+                                    System.Text.Encoding.UTF8.GetBytes(deployKeyHeader.Trim()));
+
+    if (!authorizedByDeployKey)
+    {
+        var (user, _) = ResolveScope(ctx, auth);
+        if (user is null) return Results.Unauthorized();
+        if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
+            return Results.Forbid();
+    }
 
     var fileName = ResolveReleaseFileName(platform);
     if (fileName is null) return Results.BadRequest(new { error = "Geçersiz platform." });

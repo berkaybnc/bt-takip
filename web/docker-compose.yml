@@ -34,6 +34,7 @@ services:
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-ChangeMe32CharJwtSigningKey!}
       SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-admin@bttakip.local}
       SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-Admin123!}
+      DEPLOY_UPLOAD_KEY: ${DEPLOY_UPLOAD_KEY:-}
       PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5100}
     volumes:
       - releases_data:/app/releases
