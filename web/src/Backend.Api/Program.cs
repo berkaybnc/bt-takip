@@ -82,6 +82,130 @@ app.MapGet("/api/auth/me", (HttpContext ctx, AuthService auth) =>
     return user is null ? Results.Unauthorized() : Results.Ok(user);
 });
 
+// --- Users & Invitations Management (Tenant-Scoped) ---
+app.MapGet("/api/users", (HttpContext ctx, string? customerToken, AuthService auth) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(auth.ListUsers(scope));
+});
+
+app.MapPost("/api/users", (HttpContext ctx, CreateUserRequestDto req, AuthService auth, TenantLicenseService tenants) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, req.CustomerToken);
+    if (user is null) return Results.Unauthorized();
+    if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password))
+        return Results.BadRequest(new { error = "E-posta ve şifre zorunludur." });
+
+    var targetToken = string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
+        ? req.CustomerToken?.Trim()
+        : scope;
+    var org = !string.IsNullOrWhiteSpace(targetToken) ? tenants.FindByToken(targetToken) : null;
+    var fullName = $"{req.FirstName} {req.LastName}".Trim();
+
+    var created = auth.RegisterUser(new AuthUserDto
+    {
+        Email = req.Email.Trim(),
+        FullName = string.IsNullOrWhiteSpace(fullName) ? req.Email.Trim() : fullName,
+        Role = string.IsNullOrWhiteSpace(targetToken) && string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
+            ? "SuperAdmin"
+            : "CompanyAdmin",
+        SystemRole = string.IsNullOrWhiteSpace(req.SystemRole) ? "Rol Yok" : req.SystemRole.Trim(),
+        OrgId = org?.Id ?? user.OrgId,
+        OrgName = org?.Name ?? (string.IsNullOrWhiteSpace(targetToken) ? "Medicom Bilişim" : targetToken),
+        OrgType = org?.RoleType == "Provider" ? "Sağlayıcı" : "Müşteri",
+        CustomerToken = org?.CustomerToken ?? targetToken,
+        Status = req.IsActive ? "Aktif" : "Pasif",
+        Country = req.Country?.Trim() ?? string.Empty,
+        City = req.City?.Trim() ?? string.Empty,
+        District = req.District?.Trim() ?? string.Empty,
+        CreatedAtUtc = DateTime.UtcNow
+    }, req.Password.Trim());
+
+    return Results.Created($"/api/users/{created.Id}", created);
+});
+
+app.MapPut("/api/users/{id}", (string id, HttpContext ctx, UpdateUserRequestDto req, AuthService auth, TenantLicenseService tenants) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var target = auth.FindById(id);
+    if (target is null) return Results.NotFound();
+    if (!string.IsNullOrWhiteSpace(scope) && target.CustomerToken != scope) return Results.Forbid();
+
+    var targetToken = string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
+        ? (string.IsNullOrWhiteSpace(req.CustomerToken) ? target.CustomerToken : req.CustomerToken.Trim())
+        : scope;
+    var org = !string.IsNullOrWhiteSpace(targetToken) ? tenants.FindByToken(targetToken) : null;
+
+    var updated = auth.UpdateUser(id, req, org?.Id, org?.Name, org?.CustomerToken ?? targetToken);
+    return updated is null ? Results.NotFound() : Results.Ok(updated);
+});
+
+app.MapDelete("/api/users/{id}", (string id, HttpContext ctx, AuthService auth) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var target = auth.FindById(id);
+    if (target is null) return Results.NotFound();
+    if (!string.IsNullOrWhiteSpace(scope) && target.CustomerToken != scope) return Results.Forbid();
+    if (target.Id == user.Id || target.Id == "USR-ROOT")
+        return Results.BadRequest(new { error = "Kendi hesabınız veya ana Süper Admin hesabı silinemez." });
+
+    var deleted = auth.SetUserStatus(id, "Silindi");
+    return deleted is null ? Results.NotFound() : Results.Ok(deleted);
+});
+
+app.MapPost("/api/users/{id}/restore", (string id, HttpContext ctx, AuthService auth) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var target = auth.FindById(id);
+    if (target is null) return Results.NotFound();
+    if (!string.IsNullOrWhiteSpace(scope) && target.CustomerToken != scope) return Results.Forbid();
+
+    var restored = auth.SetUserStatus(id, "Aktif");
+    return restored is null ? Results.NotFound() : Results.Ok(restored);
+});
+
+app.MapGet("/api/invitations", (HttpContext ctx, string? customerToken, AuthService auth) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(auth.ListInvitations(scope));
+});
+
+app.MapPost("/api/invitations", (HttpContext ctx, CreateInvitationRequestDto req, AuthService auth, TenantLicenseService tenants) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, req.CustomerToken);
+    if (user is null) return Results.Unauthorized();
+    var targetToken = string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
+        ? (req.CustomerToken?.Trim() ?? scope)
+        : scope;
+    var org = !string.IsNullOrWhiteSpace(targetToken) ? tenants.FindByToken(targetToken) : null;
+
+    var inv = auth.CreateInvitation(new UserInvitationDto
+    {
+        Kind = req.Kind == "public" ? "public" : "single",
+        Email = string.IsNullOrWhiteSpace(req.Email) ? null : req.Email.Trim(),
+        SystemRole = string.IsNullOrWhiteSpace(req.SystemRole) ? "Rol Yok" : req.SystemRole.Trim(),
+        CustomerToken = org?.CustomerToken ?? targetToken,
+        OrgName = org?.Name ?? user.OrgName ?? "Medicom Bilişim",
+        MaxUses = req.Kind == "public" ? (req.Unlimited ? null : Math.Max(1, req.MaxUses ?? 10)) : 1,
+        CreatedBy = user.Email,
+        CreatedAtUtc = DateTime.UtcNow
+    });
+
+    return Results.Created($"/api/invitations/{inv.Id}", inv);
+});
+
+app.MapDelete("/api/invitations/{id}", (string id, HttpContext ctx, AuthService auth) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return auth.DeleteInvitation(id) ? Results.NoContent() : Results.NotFound();
+});
+
 // --- Multi-Tenant Companies (SuperAdmin creates companies + company admin logins) ---
 app.MapGet("/api/organizations", (HttpContext ctx, AuthService auth, TenantLicenseService tenants) =>
 {

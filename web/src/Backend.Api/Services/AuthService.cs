@@ -11,10 +11,66 @@ public sealed record AuthUserDto
     public string Email { get; init; } = string.Empty;
     public string FullName { get; init; } = string.Empty;
     public string Role { get; init; } = "CompanyAdmin"; // SuperAdmin | CompanyAdmin
+    public string SystemRole { get; init; } = "Organizasyon Admin";
     public string? OrgId { get; init; }
     public string? OrgName { get; init; }
+    public string OrgType { get; init; } = "Müşteri";
     public string? CustomerToken { get; init; }
+    public string Status { get; init; } = "Aktif"; // Aktif | Pasif | Silindi
+    public string Country { get; init; } = string.Empty;
+    public string City { get; init; } = string.Empty;
+    public string District { get; init; } = string.Empty;
+    public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
 }
+
+public sealed record CreateUserRequestDto
+{
+    public string Email { get; init; } = string.Empty;
+    public string FirstName { get; init; } = string.Empty;
+    public string LastName { get; init; } = string.Empty;
+    public string Password { get; init; } = string.Empty;
+    public string? CustomerToken { get; init; }
+    public string SystemRole { get; init; } = "Organizasyon Admin";
+    public string Country { get; init; } = string.Empty;
+    public string City { get; init; } = string.Empty;
+    public string District { get; init; } = string.Empty;
+    public bool IsActive { get; init; } = true;
+}
+
+public sealed record UpdateUserRequestDto
+{
+    public string FullName { get; init; } = string.Empty;
+    public string SystemRole { get; init; } = "Organizasyon Admin";
+    public string? CustomerToken { get; init; }
+    public string Status { get; init; } = "Aktif";
+    public string Country { get; init; } = string.Empty;
+    public string City { get; init; } = string.Empty;
+    public string District { get; init; } = string.Empty;
+    public string? NewPassword { get; init; }
+}
+
+public sealed record UserInvitationDto
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+    public string Token { get; init; } = Guid.NewGuid().ToString("N");
+    public string Kind { get; init; } = "single"; // single | public
+    public string? Email { get; init; }
+    public string SystemRole { get; init; } = "Rol Yok";
+    public string? CustomerToken { get; init; }
+    public string? OrgName { get; init; }
+    public int? MaxUses { get; init; } = 1;
+    public int UsedCount { get; init; } = 0;
+    public string CreatedBy { get; init; } = string.Empty;
+    public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
+}
+
+public sealed record CreateInvitationRequestDto(
+    string Kind,
+    string? Email,
+    string? SystemRole,
+    string? CustomerToken,
+    int? MaxUses,
+    bool Unlimited);
 
 public sealed record LoginRequestDto(string Email, string Password);
 
@@ -37,7 +93,9 @@ public sealed class AuthService
     }
 
     private const string UsersFileName = "users.json";
+    private const string InvitationsFileName = "invitations.json";
     private readonly ConcurrentDictionary<string, StoredUser> _usersByEmail = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, UserInvitationDto> _invitations = new(StringComparer.OrdinalIgnoreCase);
     private readonly byte[] _signingKey;
 
     public AuthService()
@@ -55,6 +113,13 @@ public sealed class AuthService
                 _usersByEmail[u.Profile.Email.Trim()] = u;
         }
 
+        var savedInvites = PersistentStoreHelper.Load<List<UserInvitationDto>>(InvitationsFileName);
+        if (savedInvites is not null)
+        {
+            foreach (var inv in savedInvites)
+                _invitations[inv.Id] = inv;
+        }
+
         // Ensure configured SuperAdmin always exists
         var superEmail = Environment.GetEnvironmentVariable("SUPERADMIN_EMAIL") ?? "admin@bttakip.local";
         var superPassword = Environment.GetEnvironmentVariable("SUPERADMIN_PASSWORD") ?? "Admin123!";
@@ -65,7 +130,10 @@ public sealed class AuthService
                 Id = "USR-ROOT",
                 Email = superEmail,
                 FullName = "Sistem Yöneticisi (Süper Admin)",
-                Role = "SuperAdmin"
+                Role = "SuperAdmin",
+                SystemRole = "Tam Erişim",
+                OrgName = "Medicom Bilişim",
+                OrgType = "Sağlayıcı"
             }, superPassword);
         }
     }
@@ -85,6 +153,7 @@ public sealed class AuthService
     public (string Token, AuthUserDto User)? Authenticate(string email, string password)
     {
         if (!_usersByEmail.TryGetValue(email.Trim(), out var stored)) return null;
+        if (!string.Equals(stored.Profile.Status, "Aktif", StringComparison.OrdinalIgnoreCase)) return null;
         if (!VerifyPassword(password, stored.PasswordHash)) return null;
         var token = GenerateToken(stored.Profile);
         return (token, stored.Profile);
@@ -124,9 +193,75 @@ public sealed class AuthService
         _usersByEmail.Values
             .Select(u => u.Profile)
             .Where(u => string.IsNullOrWhiteSpace(customerTokenFilter) || u.CustomerToken == customerTokenFilter)
-            .OrderBy(u => u.Role)
-            .ThenBy(u => u.Email)
+            .OrderBy(u => u.Status == "Silindi")
+            .ThenByDescending(u => u.CreatedAtUtc)
             .ToList();
+
+    public AuthUserDto? FindById(string id) =>
+        _usersByEmail.Values.FirstOrDefault(u => u.Profile.Id == id)?.Profile;
+
+    public AuthUserDto? UpdateUser(string id, UpdateUserRequestDto req, string? orgId, string? orgName, string? customerToken)
+    {
+        var existing = _usersByEmail.Values.FirstOrDefault(u => u.Profile.Id == id);
+        if (existing is null) return null;
+
+        var updatedProfile = existing.Profile with
+        {
+            FullName = string.IsNullOrWhiteSpace(req.FullName) ? existing.Profile.FullName : req.FullName.Trim(),
+            SystemRole = string.IsNullOrWhiteSpace(req.SystemRole) ? existing.Profile.SystemRole : req.SystemRole.Trim(),
+            Status = req.Status is "Aktif" or "Pasif" or "Silindi" ? req.Status : existing.Profile.Status,
+            OrgId = orgId ?? existing.Profile.OrgId,
+            OrgName = orgName ?? existing.Profile.OrgName,
+            CustomerToken = customerToken ?? existing.Profile.CustomerToken,
+            Country = req.Country ?? existing.Profile.Country,
+            City = req.City ?? existing.Profile.City,
+            District = req.District ?? existing.Profile.District
+        };
+
+        var newHash = !string.IsNullOrWhiteSpace(req.NewPassword)
+            ? HashPassword(req.NewPassword.Trim())
+            : existing.PasswordHash;
+
+        _usersByEmail[updatedProfile.Email.Trim()] = new StoredUser
+        {
+            Profile = updatedProfile,
+            PasswordHash = newHash
+        };
+        PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
+        return updatedProfile;
+    }
+
+    public AuthUserDto? SetUserStatus(string id, string status)
+    {
+        var existing = _usersByEmail.Values.FirstOrDefault(u => u.Profile.Id == id);
+        if (existing is null) return null;
+        if (existing.Profile.Id == "USR-ROOT" && status == "Silindi") return null;
+
+        var updated = existing.Profile with { Status = status };
+        _usersByEmail[updated.Email.Trim()] = new StoredUser { Profile = updated, PasswordHash = existing.PasswordHash };
+        PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
+        return updated;
+    }
+
+    public UserInvitationDto CreateInvitation(UserInvitationDto inv)
+    {
+        _invitations[inv.Id] = inv;
+        PersistentStoreHelper.Save(InvitationsFileName, _invitations.Values.ToList());
+        return inv;
+    }
+
+    public IReadOnlyList<UserInvitationDto> ListInvitations(string? customerTokenFilter = null) =>
+        _invitations.Values
+            .Where(i => string.IsNullOrWhiteSpace(customerTokenFilter) || i.CustomerToken == customerTokenFilter)
+            .OrderByDescending(i => i.CreatedAtUtc)
+            .ToList();
+
+    public bool DeleteInvitation(string id)
+    {
+        var removed = _invitations.TryRemove(id, out _);
+        if (removed) PersistentStoreHelper.Save(InvitationsFileName, _invitations.Values.ToList());
+        return removed;
+    }
 
     private string GenerateToken(AuthUserDto user)
     {

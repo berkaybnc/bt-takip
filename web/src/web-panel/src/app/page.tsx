@@ -9,6 +9,7 @@ import { AgentsMapView } from "../components/AgentsMapView";
 import { PerformanceView } from "../components/PerformanceView";
 import { EmployeeActivityView } from "../components/EmployeeActivityView";
 import { DeskDevicesView } from "../components/DeskDevicesView";
+import { UsersManagementView } from "../components/UsersManagementView";
 import { AlarmsModuleView } from "../components/AlarmsModuleView";
 import { SecurityComplianceView } from "../components/AlarmsSecurityView";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
@@ -573,7 +574,17 @@ export default function ControlPanelPage() {
           {activeView === "trash" && <InventoryView apiBase={API_BASE} assets={deletedAssets} isTrash={true} onReload={loadAll} />}
           {activeView === "vault" && <VaultView apiBase={API_BASE} items={vaultItems} onReload={loadAll} />}
 
-          {(activeView === "users" || activeView === "departments" || activeView === "role-management" || activeView === "licenses" || activeView === "warranties" || activeView === "reports" || activeView === "my-license" || activeView === "purchase") && (
+          {activeView === "users" && (
+            <UsersManagementView
+              apiBase={API_BASE}
+              isSuperAdmin={isSuperAdmin}
+              companyFilter={companyFilter}
+              defaultCustomerToken={user.customerToken ?? undefined}
+              orgs={orgs}
+            />
+          )}
+
+          {(activeView === "departments" || activeView === "role-management" || activeView === "licenses" || activeView === "warranties" || activeView === "reports" || activeView === "my-license" || activeView === "purchase") && (
             <OrganizationsAndLicensesView apiBase={API_BASE} isSuperAdmin={isSuperAdmin} orgs={orgs} warranties={warranties} licenses={licenses} onReload={loadAll} />
           )}
 
