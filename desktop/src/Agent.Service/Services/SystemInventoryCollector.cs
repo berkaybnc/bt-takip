@@ -18,7 +18,8 @@ public sealed class SystemInventoryCollector
 
     public SystemInventoryCollector()
     {
-        var seed = $"{Environment.MachineName}-{GetPrimaryMacAddress()}";
+        var stableId = GetStableMachineIdentity();
+        var seed = $"{Environment.MachineName}-{stableId}";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
         _deviceId = Convert.ToHexString(hash)[..16].ToLowerInvariant();
 
@@ -33,6 +34,54 @@ public sealed class SystemInventoryCollector
             var raw = numeric.ToString("D9");
             _remoteId = $"{raw[..3]} {raw[3..6]} {raw[6..9]}";
         }
+    }
+
+    private static string GetStableMachineIdentity()
+    {
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var regOut = RunShellCommand("reg", @"query HKLM\SOFTWARE\Microsoft\Cryptography /v MachineGuid");
+                foreach (var line in regOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (line.Contains("MachineGuid", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 3 && parts[^1].Length >= 16)
+                            return parts[^1].Trim();
+                    }
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                var ioOut = RunShellCommand("ioreg", "-rd1 -c IOPlatformExpertDevice");
+                foreach (var line in ioOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (line.Contains("IOPlatformUUID", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var lastQuote = line.LastIndexOf('"');
+                        var prevQuote = lastQuote > 0 ? line.LastIndexOf('"', lastQuote - 1) : -1;
+                        if (prevQuote >= 0 && lastQuote > prevQuote)
+                            return line[(prevQuote + 1)..lastQuote].Trim();
+                    }
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                foreach (var p in new[] { "/etc/machine-id", "/var/lib/dbus/machine-id" })
+                {
+                    if (File.Exists(p))
+                    {
+                        var id = File.ReadAllText(p).Trim();
+                        if (!string.IsNullOrWhiteSpace(id)) return id;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        return Environment.MachineName;
     }
 
     private static string? DetectRustDeskId()

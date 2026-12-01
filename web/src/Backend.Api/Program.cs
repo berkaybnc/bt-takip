@@ -312,6 +312,14 @@ app.MapGet("/api/devices/{deviceId}", (string deviceId, HttpContext ctx, AuthSer
     return device is null ? Results.NotFound() : Results.Ok(device);
 });
 
+app.MapDelete("/api/devices/{deviceId}", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    return store.DeleteDevice(deviceId) ? Results.NoContent() : Results.NotFound();
+});
+
 app.MapGet("/api/devices/{deviceId}/history", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store) =>
 {
     var (user, scope) = ResolveScope(ctx, auth);

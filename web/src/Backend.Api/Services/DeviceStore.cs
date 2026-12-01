@@ -57,7 +57,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         var saved = PersistentStoreHelper.Load<List<PersistedDeviceRecord>>(DevicesFileName);
         if (saved is not null)
         {
-            foreach (var p in saved)
+            foreach (var p in saved.OrderByDescending(x => x.LastSeenUtc))
             {
                 if (string.IsNullOrWhiteSpace(p.DeviceId)) continue;
                 var rec = new DeviceRecord
@@ -77,7 +77,35 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                 };
                 foreach (var pt in p.TelemetryHistory.TakeLast(120))
                     rec.TelemetryHistory.Enqueue(pt);
+
+                var existingDup = FindDuplicateRecord(dict.Values, rec.DeviceId, rec.LatestInventory?.SerialNumber, rec.LatestInventory?.Hostname ?? rec.LatestTelemetry?.Hostname);
+                if (existingDup is not null)
+                {
+                    MergeMetadataInto(existingDup, rec);
+                    continue;
+                }
+
                 dict[rec.DeviceId] = rec;
+            }
+
+            if (dict.Count < saved.Count)
+            {
+                var deduped = dict.Values.Select(d => new PersistedDeviceRecord
+                {
+                    DeviceId = d.DeviceId,
+                    RemoteId = d.RemoteId,
+                    CustomerToken = d.CustomerToken,
+                    LastSeenUtc = d.LastSeenUtc,
+                    Tag = d.Tag,
+                    Department = d.Department,
+                    Notes = d.Notes,
+                    Location = d.Location,
+                    LatestInventory = d.LatestInventory,
+                    LatestTelemetry = d.LatestTelemetry,
+                    LatestMonitoring = d.LatestMonitoring,
+                    TelemetryHistory = d.TelemetryHistory.TakeLast(120).ToList()
+                }).ToList();
+                PersistentStoreHelper.Save(DevicesFileName, deduped);
             }
         }
         return dict;
@@ -180,25 +208,98 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
 
     public IReadOnlyList<ActivityPointDto> GetActivityHistory() => _activityHistory.ToList();
 
+    private static bool IsGenericSerial(string? serial)
+    {
+        if (IsPlaceholder(serial)) return true;
+        var s = serial!.Trim();
+        return s.Equals("To Be Filled By O.E.M.", StringComparison.OrdinalIgnoreCase) ||
+               s.Equals("Default string", StringComparison.OrdinalIgnoreCase) ||
+               s.Equals("System Serial Number", StringComparison.OrdinalIgnoreCase) ||
+               s.Equals("None", StringComparison.OrdinalIgnoreCase) ||
+               s.All(c => c == '0' || c == '-');
+    }
+
+    private static DeviceRecord? FindDuplicateRecord(
+        IEnumerable<DeviceRecord> records,
+        string incomingDeviceId,
+        string? incomingSerial,
+        string? incomingHostname)
+    {
+        var hasSerial = !IsGenericSerial(incomingSerial);
+        var hasHost = !IsPlaceholder(incomingHostname);
+        if (!hasSerial && !hasHost) return null;
+
+        return records.FirstOrDefault(r =>
+        {
+            if (string.Equals(r.DeviceId, incomingDeviceId, StringComparison.OrdinalIgnoreCase)) return false;
+            var rSerial = r.LatestInventory?.SerialNumber;
+            if (hasSerial && !IsGenericSerial(rSerial) &&
+                string.Equals(rSerial!.Trim(), incomingSerial!.Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var rHost = r.LatestInventory?.Hostname ?? r.LatestTelemetry?.Hostname;
+            if (hasHost && !IsPlaceholder(rHost) &&
+                string.Equals(rHost!.Trim(), incomingHostname!.Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            return false;
+        });
+    }
+
+    private static void MergeMetadataInto(DeviceRecord target, DeviceRecord source)
+    {
+        if (string.IsNullOrWhiteSpace(target.CustomerToken) && !string.IsNullOrWhiteSpace(source.CustomerToken))
+            target.CustomerToken = source.CustomerToken;
+        if (string.IsNullOrWhiteSpace(target.Tag) && !string.IsNullOrWhiteSpace(source.Tag))
+            target.Tag = source.Tag;
+        if (string.IsNullOrWhiteSpace(target.Department) && !string.IsNullOrWhiteSpace(source.Department))
+            target.Department = source.Department;
+        if (string.IsNullOrWhiteSpace(target.Notes) && !string.IsNullOrWhiteSpace(source.Notes))
+            target.Notes = source.Notes;
+        if (target.Location is null && source.Location is not null)
+            target.Location = source.Location;
+        if (target.LatestInventory is not null && source.LatestInventory is not null)
+            target.LatestInventory = MergeInventory(source.LatestInventory, target.LatestInventory);
+        else if (target.LatestInventory is null && source.LatestInventory is not null)
+            target.LatestInventory = source.LatestInventory;
+        if (target.LatestMonitoring is null && source.LatestMonitoring is not null)
+            target.LatestMonitoring = source.LatestMonitoring;
+    }
+
     public DeviceRecord UpsertInventory(string connectionId, HardwareInventoryDto inventory)
     {
         _connectionToDevice[connectionId] = inventory.DeviceId;
         HardwareInventoryDto? previousInventory = null;
 
+        // If this physical machine previously registered under a different DeviceId (e.g. MAC change),
+        // merge its metadata/organization into the incoming record and remove the stale duplicate.
+        DeviceRecord? mergedFromDup = null;
+        var dup = FindDuplicateRecord(_devices.Values, inventory.DeviceId, inventory.SerialNumber, inventory.Hostname);
+        if (dup is not null && _devices.TryRemove(dup.DeviceId, out var removedDup))
+        {
+            mergedFromDup = removedDup;
+        }
+
         var record = _devices.AddOrUpdate(
             inventory.DeviceId,
-            _ => new DeviceRecord
+            _ =>
             {
-                DeviceId = inventory.DeviceId,
-                ConnectionId = connectionId,
-                RemoteId = inventory.RemoteId,
-                CustomerToken = inventory.CustomerToken,
-                IsOnline = true,
-                LastSeenUtc = DateTime.UtcNow,
-                LatestInventory = inventory
+                var created = new DeviceRecord
+                {
+                    DeviceId = inventory.DeviceId,
+                    ConnectionId = connectionId,
+                    RemoteId = inventory.RemoteId,
+                    CustomerToken = inventory.CustomerToken,
+                    IsOnline = true,
+                    LastSeenUtc = DateTime.UtcNow,
+                    LatestInventory = inventory
+                };
+                if (mergedFromDup is not null) MergeMetadataInto(created, mergedFromDup);
+                return created;
             },
             (_, existing) =>
             {
+                if (mergedFromDup is not null) MergeMetadataInto(existing, mergedFromDup);
                 previousInventory = existing.LatestInventory;
                 existing.ConnectionId = connectionId;
                 existing.RemoteId = KeepBest(inventory.RemoteId, existing.RemoteId);
@@ -214,6 +315,13 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         RecordActivitySample();
         PersistDevices(force: true);
         return record;
+    }
+
+    public bool DeleteDevice(string deviceId)
+    {
+        if (!_devices.TryRemove(deviceId, out _)) return false;
+        PersistDevices(force: true);
+        return true;
     }
 
     public DeviceRecord? UpdateTelemetry(string connectionId, TelemetrySnapshotDto telemetry)
