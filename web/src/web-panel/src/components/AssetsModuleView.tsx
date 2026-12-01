@@ -190,12 +190,105 @@ export function AssetsModuleView({
     });
 
     const exportInventoryCsv = () => {
-      downloadExcelTable(
-        "envanter-listesi.xlsx",
-        "Envanter",
-        ["Varlık Etiketi", "Ad", "Zimmetli", "Tür", "Kaynak", "CPU", "RAM", "Depolama", "Seri No", "Durum", "Departman"],
-        filtered.map((r) => [r.assetTag, r.name, r.assignedUser, r.type, r.source, r.cpu, r.ram, r.storage, r.serial, r.status, r.department])
-      );
+      const headers = [
+        "Varlık Etiketi",
+        "Cihaz / Host Adı",
+        "Organizasyon",
+        "Bağlantı Durumu",
+        "Zimmetli / Aktif Kullanıcı",
+        "Departman",
+        "Tür",
+        "Kaynak",
+        "İşletim Sistemi",
+        "OS Sürümü",
+        "Mimari",
+        "OS Ürün Anahtarı (Lisans)",
+        "Üretici",
+        "Model",
+        "Donanım Seri Numarası",
+        "BIOS Sürümü",
+        "İşlemci (CPU)",
+        "Çekirdek",
+        "Bellek (RAM)",
+        "Ekran Kartı (GPU)",
+        "Diskler (Boş / Toplam)",
+        "IPv4 Adresi",
+        "MAC Adresi",
+        "Ağ Geçidi (Gateway)",
+        "DNS Sunucuları",
+        "Domain / Çalışma Grubu",
+        "Sanallaştırma",
+        "Antivirüs",
+        "Güvenlik Duvarı",
+        "Desk / RustDesk ID",
+        "Ajan UUID",
+        "Ajan Sürümü",
+        "CPU %",
+        "RAM %",
+        "Disk %",
+        "Yüklü Yazılım Sayısı",
+        "Konum / Genel IP",
+        "Son Görülme",
+        "Notlar"
+      ];
+
+      const rows = filtered.map((r) => {
+        const d = r.deviceObj;
+        const inv = d?.latestInventory;
+        const primaryNic =
+          inv?.networkInterfaces?.find((n) => n.status === "Up" && n.ipAddress && !n.ipAddress.startsWith("169.254.")) ??
+          inv?.networkInterfaces?.[0];
+        const disksText = inv?.disks?.length
+          ? inv.disks.map((dk) => `${dk.name} (${dk.freeGb.toFixed(0)}/${dk.totalGb.toFixed(0)} GB)`).join(" | ")
+          : r.storage;
+        const locText = d?.location
+          ? [d.location.city, d.location.country, d.location.publicIp].filter(Boolean).join(" / ")
+          : "-";
+
+        return [
+          r.assetTag,
+          r.name,
+          d?.companyName || "-",
+          d ? (d.isOnline ? "Çevrimiçi" : "Çevrimdışı") : r.status,
+          d?.activeUser || r.assignedUser,
+          r.department,
+          r.type,
+          r.source,
+          inv?.osName || d?.osName || "-",
+          inv?.osVersion || "-",
+          inv?.architecture || "-",
+          inv?.osProductKey || "-",
+          inv?.manufacturer || (r.isManual ? r.assignedUser : "-"),
+          inv?.model || "-",
+          inv?.serialNumber || r.serial,
+          inv?.biosVersion || "-",
+          inv?.cpuModel || r.cpu,
+          inv?.cpuCores ?? "-",
+          inv && inv.totalRamMb > 0 ? `${(inv.totalRamMb / 1024).toFixed(1)} GB (${inv.totalRamMb} MB)` : r.ram,
+          inv?.gpuModel || "-",
+          disksText,
+          primaryNic?.ipAddress || "-",
+          primaryNic?.macAddress || "-",
+          primaryNic?.gatewayIp || "-",
+          primaryNic?.dnsServers || "-",
+          inv?.domainName || "-",
+          inv?.virtualizationType || "-",
+          d?.antivirusStatus || "-",
+          d?.firewallStatus || "-",
+          d?.remoteId || "-",
+          d?.deviceId || "-",
+          inv?.agentVersion || d?.agentVersion || "-",
+          d ? `${d.cpuUsagePercent.toFixed(1)}%` : "-",
+          d ? `${d.ramUsagePercent.toFixed(1)}%` : "-",
+          d ? `${d.diskUsagePercent.toFixed(1)}%` : "-",
+          inv?.installedSoftware?.length ?? "-",
+          locText,
+          d?.lastSeenUtc ? new Date(d.lastSeenUtc).toLocaleString("tr-TR") : "-",
+          d?.notes || "-"
+        ];
+      });
+
+      downloadExcelTable("envanter-tam-liste.xlsx", "Envanter", headers, rows);
     };
 
     const submitAsset = async (e: React.FormEvent) => {
