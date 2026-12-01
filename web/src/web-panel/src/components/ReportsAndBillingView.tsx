@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { authFetch } from "../lib/authFetch";
+import { downloadExcelTable } from "../lib/excelExport";
 import {
   AlertEvent,
   DeviceSummary,
@@ -452,18 +453,12 @@ export function ReportsAndBillingView({
 
   const downloadReportCsv = () => {
     if (!generatedReport) return;
-    const esc = (v: string) => `"${(v ?? "").replace(/"/g, '""')}"`;
-    const lines = [
-      generatedReport.headers.map(esc).join(","),
-      ...generatedReport.rows.map((r) => r.map(esc).join(","))
-    ];
-    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${generatedReport.title.toLowerCase().replace(/\s+/g, "-")}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadExcelTable(
+      `${generatedReport.title.toLowerCase().replace(/\s+/g, "-")}.xlsx`,
+      generatedReport.title,
+      generatedReport.headers,
+      generatedReport.rows
+    );
   };
 
   const submitPurchaseOrder = async (payload: {
@@ -755,7 +750,7 @@ export function ReportsAndBillingView({
                 <span style={{ marginLeft: 10, fontSize: 12, color: "#a1a1aa" }}>({generatedReport.rows.length} satır)</span>
               </div>
               <div style={{ display: "flex", gap: 8 }}>
-                <button onClick={downloadReportCsv} style={ghostBtn}>⬇ CSV İndir</button>
+                <button onClick={downloadReportCsv} style={ghostBtn}>⬇ Excel İndir (.xlsx)</button>
                 <button onClick={() => window.print()} style={ghostBtn}>🖨 Yazdır</button>
               </div>
             </div>

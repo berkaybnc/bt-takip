@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { authFetch } from "../lib/authFetch";
+import { downloadExcelTable } from "../lib/excelExport";
 import { NavView } from "./Sidebar";
 
 interface AuditLogItem {
@@ -120,15 +121,7 @@ function formatTimeAgo(iso: string): string {
 }
 
 function downloadCsv(filename: string, headers: string[], rows: string[][]) {
-  const esc = (v: string) => `"${(v ?? "").replace(/"/g, '""')}"`;
-  const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadExcelTable(filename, filename.replace(/\.(csv|xlsx)$/i, ""), headers, rows);
 }
 
 export function SystemManagementView({

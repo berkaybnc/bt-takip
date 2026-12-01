@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { authFetch } from "../lib/authFetch";
+import { downloadExcelTable } from "../lib/excelExport";
 import {
   CredentialSummary,
   DeviceSummary,
@@ -189,16 +190,12 @@ export function AssetsModuleView({
     });
 
     const exportInventoryCsv = () => {
-      const csv = [
+      downloadExcelTable(
+        "envanter-listesi.xlsx",
+        "Envanter",
         ["Varlık Etiketi", "Ad", "Zimmetli", "Tür", "Kaynak", "CPU", "RAM", "Depolama", "Seri No", "Durum", "Departman"],
-        ...filtered.map((r) => [r.assetTag, r.name, r.assignedUser, r.type, r.source, r.cpu, r.ram, r.storage, r.serial, r.status, r.department])
-      ]
-        .map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
-        .join("\n");
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
-      a.download = "envanter-listesi.csv";
-      a.click();
+        filtered.map((r) => [r.assetTag, r.name, r.assignedUser, r.type, r.source, r.cpu, r.ram, r.storage, r.serial, r.status, r.department])
+      );
     };
 
     const submitAsset = async (e: React.FormEvent) => {
@@ -254,7 +251,7 @@ export function AssetsModuleView({
               </button>
             )}
             <button onClick={exportInventoryCsv} style={{ background: "#16a34a", border: "none", color: "#fff", padding: "7px 12px", borderRadius: 7, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>
-              ⬇ Dışa Aktar (CSV)
+              ⬇ Excel İndir (.xlsx)
             </button>
             <button onClick={() => setShowPrintModal(true)} className="btn-dark">
               🖨 Etiket yazdır ({filtered.length})
