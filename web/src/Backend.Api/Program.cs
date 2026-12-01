@@ -1714,6 +1714,7 @@ if (Directory.Exists(builtReleasesDir))
     var builtVersion = Environment.GetEnvironmentVariable("AGENT_LATEST_VERSION") ?? "1.2.0";
     var autoPlatforms = new (string Id, string FileName)[]
     {
+        ("win-x64", "ITPlatform-Desktop-win-x64.zip"),
         ("win-x64-agent", "ITPlatform-Agent-win-x64.zip"),
         ("osx-arm64", "ITPlatform-Agent-osx-arm64.zip"),
         ("osx-x64", "ITPlatform-Agent-osx-x64.zip"),

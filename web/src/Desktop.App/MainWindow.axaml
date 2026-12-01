@@ -1,0 +1,270 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Desktop.App.MainWindow"
+        Title="IT Platform — Kurumsal BT Envanteri ve Uzak Masaüstü"
+        Width="1120" Height="700"
+        MinWidth="900" MinHeight="600"
+        Background="#121214"
+        Foreground="#E4E4E7">
+
+    <Grid ColumnDefinitions="236,*">
+        <!-- Left Dark Sidebar (Matches Web Panel) -->
+        <Border Grid.Column="0" Background="#161618" BorderBrush="#26262A" BorderThickness="0,0,1,0">
+            <Grid RowDefinitions="56,*,Auto">
+                <!-- Brand -->
+                <Border Grid.Row="0" BorderBrush="#26262A" BorderThickness="0,0,0,1" Padding="16,0">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <Border CornerRadius="7" Width="30" Height="30" Background="#EA580C">
+                            <TextBlock Text="IT" Foreground="White" FontWeight="ExtraBold" FontSize="14"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="IT Platform" Foreground="#FAFAFA" FontWeight="Bold" FontSize="17" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Navigation Buttons -->
+                <ScrollViewer Grid.Row="1" Padding="10,12">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="İşlemler" FontSize="11" FontWeight="SemiBold" Foreground="#71717A" Margin="10,4,0,4"/>
+                        <Button x:Name="NavDashboardBtn" Content="⊞  Kontrol Paneli" Click="OnNavClicked" Tag="dashboard"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" CornerRadius="7"
+                                Background="#27272C" Foreground="#FFFFFF"/>
+                        <Button x:Name="NavDeskBtn" Content="📡  Uzak Masaüstü (Desk)" Click="OnNavClicked" Tag="desk"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" CornerRadius="7"
+                                Background="Transparent" Foreground="#A1A1AA"/>
+                        <Button x:Name="NavMonitoringBtn" Content="🛡  Sistem İzleme &amp; Güvenlik" Click="OnNavClicked" Tag="monitoring"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" CornerRadius="7"
+                                Background="Transparent" Foreground="#A1A1AA"/>
+                        <Button x:Name="NavTicketsBtn" Content="🎫  Destek Talepleri" Click="OnNavClicked" Tag="tickets"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" CornerRadius="7"
+                                Background="Transparent" Foreground="#A1A1AA"/>
+
+                        <TextBlock Text="Varlıklar" FontSize="11" FontWeight="SemiBold" Foreground="#71717A" Margin="10,14,0,4"/>
+                        <Button x:Name="NavInventoryBtn" Content="🗃  Cihaz Envanteri" Click="OnNavClicked" Tag="inventory"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" CornerRadius="7"
+                                Background="Transparent" Foreground="#A1A1AA"/>
+
+                        <TextBlock Text="Sistem" FontSize="11" FontWeight="SemiBold" Foreground="#71717A" Margin="10,14,0,4"/>
+                        <Button x:Name="NavConnectionBtn" Content="⚙  Sunucu Bağlantısı" Click="OnNavClicked" Tag="connection"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" CornerRadius="7"
+                                Background="Transparent" Foreground="#A1A1AA"/>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Sidebar Footer -->
+                <Border Grid.Row="2" BorderBrush="#26262A" BorderThickness="0,1,0,0" Padding="14,10">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="v1.1.0 • Çapraz Platform" FontSize="11" Foreground="#71717A"/>
+                        <TextBlock x:Name="SidebarRemoteIdText" Text="ID: -" FontSize="11" FontFamily="Menlo, Consolas, monospace" Foreground="#60A5FA"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Right Content Area -->
+        <Grid Grid.Column="1" RowDefinitions="56,Auto,*,Auto">
+            <!-- Top Bar -->
+            <Border Grid.Row="0" Background="#161618" BorderBrush="#26262A" BorderThickness="0,0,0,1" Padding="20,0">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock x:Name="PageHeaderTitle" Text="Kontrol Paneli" FontSize="16" FontWeight="Bold" Foreground="#FAFAFA" VerticalAlignment="Center"/>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <Border x:Name="StatusBadge" Background="#422006" CornerRadius="16" Padding="12,5">
+                            <TextBlock x:Name="StatusBadgeText" Text="● Agent: BAĞLI DEĞİL" FontWeight="SemiBold" FontSize="12" Foreground="#FACC15"/>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Incoming Remote Session Approval Banner -->
+            <Border Grid.Row="1" x:Name="IncomingSessionBanner" IsVisible="False"
+                    Background="#131C2E" BorderBrush="#2563EB" BorderThickness="0,0,0,1" Padding="20,12">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Gelen Uzak Masaüstü Bağlantı İsteği" FontWeight="Bold" FontSize="13" Foreground="#93C5FD"/>
+                        <TextBlock x:Name="IncomingSessionInfoText" Text="" FontSize="12" Foreground="#E4E4E7"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Content="Kabul Et" Click="OnApproveIncomingSessionClicked" Background="#16A34A" Foreground="White" Padding="14,6" CornerRadius="6"/>
+                        <Button Content="Reddet" Click="OnRejectIncomingSessionClicked" Background="#EF4444" Foreground="White" Padding="14,6" CornerRadius="6"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Main Views Container -->
+            <ScrollViewer Grid.Row="2" Padding="22,18">
+                <Grid>
+                    <!-- VIEW 1: Kontrol Paneli -->
+                    <StackPanel x:Name="DashboardView" Spacing="16" IsVisible="True">
+                        <!-- Orange Announcement Strip -->
+                        <Border Background="#EA580C" CornerRadius="10" Padding="14,10">
+                            <TextBlock Text="🎁 IT Platform Desk aktif — Uzak Masaüstü sekmesinden tek tıkla ekran kontrolü ve dosya transferi başlatabilirsiniz."
+                                       Foreground="White" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        </Border>
+
+                        <!-- Blue System Health Strip -->
+                        <Border Background="#131C2E" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="10" Padding="16,14">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="ConnectionTitleText" Text="〰 Sistem Durumu: Sunucu Bağlantısı Bekleniyor" FontWeight="Bold" FontSize="14" Foreground="#60A5FA"/>
+                                <TextBlock x:Name="ConnectionDetailText" Text="Sunucuya bağlanarak canlı envanter, güvenlik taraması ve uzak masaüstü erişimini etkinleştirin." FontSize="12" Foreground="#CBD5E1"/>
+                                <TextBlock x:Name="LastUpdateText" Text="Son Güncelleme: -" FontSize="11" Foreground="#94A3B8"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 4 Live KPI Cards -->
+                        <Grid ColumnDefinitions="*,12,*,12,*,12,*">
+                            <Border Grid.Column="0" Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="14">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Anlık CPU" FontSize="12" Foreground="#A1A1AA"/>
+                                    <TextBlock x:Name="KpiCpuText" Text="0%" FontSize="24" FontWeight="Bold" Foreground="#FAFAFA"/>
+                                    <TextBlock Text="Canlı işlemci kullanımı" FontSize="11" Foreground="#71717A"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="14">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Anlık Bellek" FontSize="12" Foreground="#A1A1AA"/>
+                                    <TextBlock x:Name="KpiRamText" Text="0%" FontSize="24" FontWeight="Bold" Foreground="#F59E0B"/>
+                                    <TextBlock Text="Canlı RAM kullanımı" FontSize="11" Foreground="#71717A"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="4" Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="14">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Anlık Disk" FontSize="12" Foreground="#A1A1AA"/>
+                                    <TextBlock x:Name="KpiDiskText" Text="0%" FontSize="24" FontWeight="Bold" Foreground="#4ADE80"/>
+                                    <TextBlock Text="Sabit disk doluluk oranı" FontSize="11" Foreground="#71717A"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="6" Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="14">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Desk ID" FontSize="12" Foreground="#A1A1AA"/>
+                                    <TextBlock x:Name="KpiRemoteIdText" Text="-" FontSize="18" FontWeight="Bold" FontFamily="Menlo, Consolas, monospace" Foreground="#60A5FA"/>
+                                    <TextBlock Text="Uzak bağlantı numarası" FontSize="11" Foreground="#71717A"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Quick Connect Card -->
+                        <Border Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="18">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="Hızlı Sunucu Bağlantısı" FontWeight="Bold" FontSize="14" Foreground="#FAFAFA"/>
+                                <Grid ColumnDefinitions="*,12,*">
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="Sunucu URL" FontSize="12" Foreground="#A1A1AA"/>
+                                        <TextBox x:Name="ServerUrlBox" Text="https://envanter.medicom.net.tr" Background="#141417" BorderBrush="#2E2E33"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="4">
+                                        <TextBlock Text="Kurum Token (Customer Token)" FontSize="12" Foreground="#A1A1AA"/>
+                                        <TextBox x:Name="CustomerTokenBox" Text="" Watermark="Firma CustomerToken" Background="#141417" BorderBrush="#2E2E33"/>
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button x:Name="ConnectButton" Content="Bağlan" Click="OnConnectClicked"
+                                            Background="#EA580C" Foreground="White" FontWeight="SemiBold" Padding="18,8" CornerRadius="7"/>
+                                    <Button x:Name="DisconnectButton" Content="Bağlantıyı Kes" Click="OnDisconnectClicked"
+                                            IsEnabled="False" Background="#242429" Foreground="#E4E4E7" Padding="16,8" CornerRadius="7"/>
+                                    <Button Content="Bağlantıyı Test Et" Click="OnTestConnectionClicked"
+                                            Background="#242429" Foreground="#E4E4E7" Padding="16,8" CornerRadius="7"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- VIEW 2: Uzak Masaüstü (Desk) -->
+                    <Grid x:Name="DeskView" ColumnDefinitions="*,16,*" IsVisible="False">
+                        <Border Grid.Column="0" Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="18">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Uzak Erişime İzin Ver" FontWeight="Bold" FontSize="15" Foreground="#FAFAFA"/>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Bu Cihazın ID Numarası (Your ID)" FontSize="12" Foreground="#A1A1AA"/>
+                                    <Border Background="#141417" BorderBrush="#2E2E33" BorderThickness="1" CornerRadius="8" Padding="14,10">
+                                        <TextBlock x:Name="YourRemoteIdText" Text="000 000 000" FontSize="22" FontWeight="Bold" FontFamily="Menlo, Consolas, monospace" Foreground="#60A5FA"/>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Bağlantı Parolası (Katılımsız Erişim)" FontSize="12" Foreground="#A1A1AA"/>
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <Border Background="#14532D" CornerRadius="8" Padding="12,8">
+                                            <TextBlock x:Name="ConnectionPasswordText" Text="A7K9M2P4" FontSize="16" FontWeight="Bold" Foreground="#4ADE80"/>
+                                        </Border>
+                                        <Button Grid.Column="1" Content="Yenile" Margin="8,0,0,0" Click="OnRegeneratePasswordClicked" Background="#242429" Foreground="#E4E4E7"/>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="2" Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="18">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Uzak Bilgisayara Bağlan" FontWeight="Bold" FontSize="15" Foreground="#FAFAFA"/>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Hedef Cihaz ID (Partner ID)" FontSize="12" Foreground="#A1A1AA"/>
+                                    <TextBox x:Name="PartnerIdBox" Watermark="Örn: 526 405 897" Background="#141417" BorderBrush="#2E2E33"/>
+                                </StackPanel>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Parola (Opsiyonel)" FontSize="12" Foreground="#A1A1AA"/>
+                                    <TextBox x:Name="PartnerPasswordBox" PasswordChar="•" Watermark="Katılımsız erişim parolası" Background="#141417" BorderBrush="#2E2E33"/>
+                                </StackPanel>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Bağlantı Modu" FontSize="12" Foreground="#A1A1AA"/>
+                                    <ComboBox x:Name="RemoteModeCombo" SelectedIndex="0" HorizontalAlignment="Stretch">
+                                        <ComboBoxItem Content="RemoteControl"/>
+                                        <ComboBoxItem Content="FileTransfer"/>
+                                    </ComboBox>
+                                </StackPanel>
+                                <Button Content="Uzak Bağlantı Başlat" Click="OnStartRemoteConnectClicked"
+                                        Background="#EA580C" Foreground="White" FontWeight="SemiBold"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="14,10" CornerRadius="8"/>
+                                <TextBlock x:Name="RemoteStatusText" Text="" FontSize="12" Foreground="#93C5FD" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- VIEW 3: Envanter -->
+                    <StackPanel x:Name="InventoryView" Spacing="12" IsVisible="False">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Button Content="Envanteri Yenile ve Sunucuya Gönder" Click="OnRefreshInventoryClicked"
+                                    Background="#EA580C" Foreground="White" Padding="14,8" CornerRadius="7"/>
+                            <TextBlock x:Name="InventoryMetaText" VerticalAlignment="Center" FontSize="12" Foreground="#A1A1AA"/>
+                        </StackPanel>
+                        <Border Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="16">
+                            <TextBlock x:Name="InventorySummaryText" FontFamily="Menlo, Consolas, monospace" FontSize="12" Foreground="#E4E4E7" TextWrapping="Wrap"/>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- VIEW 4: Sistem İzleme & Güvenlik -->
+                    <StackPanel x:Name="MonitoringView" Spacing="12" IsVisible="False">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Button Content="Sistemi Tara ve Sunucuya Gönder" Click="OnRefreshMonitoringClicked"
+                                    Background="#EA580C" Foreground="White" Padding="14,8" CornerRadius="7"/>
+                            <TextBlock x:Name="MonitoringMetaText" VerticalAlignment="Center" FontSize="12" Foreground="#A1A1AA"/>
+                        </StackPanel>
+                        <Border Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="16">
+                            <TextBlock x:Name="MonitoringSummaryText" FontFamily="Menlo, Consolas, monospace" FontSize="12" Foreground="#E4E4E7" TextWrapping="Wrap"/>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- VIEW 5: Destek Talebi -->
+                    <Border x:Name="TicketsView" IsVisible="False" Background="#1C1C1F" BorderBrush="#2A2A2E" BorderThickness="1" CornerRadius="10" Padding="18">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="Yeni BT Destek Talebi Oluştur" FontWeight="Bold" FontSize="15" Foreground="#FAFAFA"/>
+                            <TextBox x:Name="TicketTitleBox" Watermark="Talep Başlığı" Background="#141417" BorderBrush="#2E2E33"/>
+                            <TextBox x:Name="TicketDescriptionBox" Watermark="Sorunun detaylı açıklaması..." AcceptsReturn="True" Height="110" Background="#141417" BorderBrush="#2E2E33"/>
+                            <ComboBox x:Name="TicketPriorityCombo" SelectedIndex="1" Width="200">
+                                <ComboBoxItem Content="Düşük"/>
+                                <ComboBoxItem Content="Orta"/>
+                                <ComboBoxItem Content="Yüksek"/>
+                                <ComboBoxItem Content="Kritik"/>
+                            </ComboBox>
+                            <Button Content="Talebi Gönder" Click="OnSubmitTicketClicked"
+                                    Background="#EA580C" Foreground="White" Padding="16,8" CornerRadius="7" HorizontalAlignment="Left"/>
+                            <TextBlock x:Name="TicketStatusText" FontSize="12" Foreground="#4ADE80"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- Status Footer -->
+            <Border Grid.Row="3" Background="#161618" BorderBrush="#26262A" BorderThickness="0,1,0,0" Padding="18,7">
+                <TextBlock x:Name="FooterLogText" Text="Hazır." FontSize="11" Foreground="#71717A"/>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
