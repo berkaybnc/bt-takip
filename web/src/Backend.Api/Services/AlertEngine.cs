@@ -11,26 +11,11 @@ public sealed class AlertEngine
     private readonly ConcurrentQueue<SecurityEventDto> _securityEvents = new();
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(5) };
 
+    private const string RulesFileName = "alert-rules.json";
+
     public AlertEngine()
     {
-        SeedDefaultRules();
-    }
-
-    private void SeedDefaultRules()
-    {
-        var defaults = new[]
-        {
-            new AlertRuleConfigDto { Id = "rule-cpu", Name = "CPU Kullanımı", RuleType = "CpuUsage", Threshold = 90, Severity = "Critical" },
-            new AlertRuleConfigDto { Id = "rule-ram", Name = "Bellek Kullanımı", RuleType = "RamUsage", Threshold = 85, Severity = "Warning" },
-            new AlertRuleConfigDto { Id = "rule-disk", Name = "Disk Doluluğu", RuleType = "DiskUsage", Threshold = 90, Severity = "Critical" },
-            new AlertRuleConfigDto { Id = "rule-av", Name = "Antivirus Durumu", RuleType = "AntivirusOff", Threshold = 0, Severity = "Critical" },
-            new AlertRuleConfigDto { Id = "rule-fw", Name = "Firewall Durumu", RuleType = "FirewallOff", Threshold = 0, Severity = "Critical" },
-            new AlertRuleConfigDto { Id = "rule-ip", Name = "IP Adresi Değişimi", RuleType = "IpChanged", Threshold = 0, Severity = "Info" },
-            new AlertRuleConfigDto { Id = "rule-sw", Name = "Yazılım Değişikliği", RuleType = "SoftwareChanged", Threshold = 0, Severity = "Info" },
-            new AlertRuleConfigDto { Id = "rule-sec", Name = "Güvenlik Kuralı İhlali", RuleType = "SecurityRule", Threshold = 0, Severity = "Critical" }
-        };
-
-        foreach (var r in defaults)
+        foreach (var r in PersistentStoreHelper.Load<List<AlertRuleConfigDto>>(RulesFileName) ?? [])
             _rules[r.Id] = r;
     }
 
@@ -40,10 +25,16 @@ public sealed class AlertEngine
     public AlertRuleConfigDto UpsertRule(AlertRuleConfigDto rule)
     {
         _rules[rule.Id] = rule;
+        PersistentStoreHelper.Save(RulesFileName, _rules.Values.ToList());
         return rule;
     }
 
-    public bool DeleteRule(string id) => _rules.TryRemove(id, out _);
+    public bool DeleteRule(string id)
+    {
+        var removed = _rules.TryRemove(id, out _);
+        if (removed) PersistentStoreHelper.Save(RulesFileName, _rules.Values.ToList());
+        return removed;
+    }
 
     public IReadOnlyList<AlertEventDto> GetAlerts() =>
         _alerts.Reverse().Take(150).ToList();

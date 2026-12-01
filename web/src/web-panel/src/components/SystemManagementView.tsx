@@ -928,7 +928,16 @@ export function SystemManagementView({
         <StatMini title="Kritik Güncellemeler" value={totalCritical} sub={`${totalImportant} önemli güncelleme`} color="#f87171" />
         <StatMini title="Yeniden Başlatma Gerekli" value={rebootCount} color="#facc15" />
         <StatMini title="Son İşlemler" value={operations.length} color="#60a5fa" />
-        <StatMini title="Başarı Oranı" value="100%" sub="Son dönem" color="#4ade80" />
+        <StatMini
+          title="Başarı Oranı"
+          value={
+            operations.length === 0
+              ? "—"
+              : `${Math.round((operations.filter((o) => o.status !== "Başarısız" && o.status !== "Zaman Aşımı").length / operations.length) * 100)}%`
+          }
+          sub={operations.length === 0 ? "Henüz işlem yok" : "Son dönem"}
+          color="#4ade80"
+        />
       </div>
 
       {/* Toplu İşlemler Card */}

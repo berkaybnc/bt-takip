@@ -334,7 +334,7 @@ export function ReportsAndBillingView({
       case "cpuModel": return inv?.cpuModel || "—";
       case "cpuCores": return inv?.cpuCores ? `${inv.cpuCores}` : "—";
       case "ramGb": return inv?.totalRamMb ? `${(inv.totalRamMb / 1024).toFixed(1)} GB` : "—";
-      case "ramType": return "DDR";
+      case "ramType": return "—";
       case "totalDiskGb": return totalDiskGb > 0 ? `${totalDiskGb.toFixed(0)} GB` : "—";
       case "privateIp": return activeNic?.ipAddress || "—";
       case "publicIp": return d.location?.publicIp || "—";
@@ -793,11 +793,11 @@ export function ReportsAndBillingView({
   // =========================================================================
   if (mode === "my-license") {
     const used = licenseInfo?.usedSeats ?? devices.length;
-    const total = licenseInfo?.totalSeats ?? 30;
+    const total = licenseInfo?.totalSeats ?? 0;
     const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
     const expiryStr = licenseInfo?.expiryDateUtc
       ? new Date(licenseInfo.expiryDateUtc).toLocaleDateString("tr-TR")
-      : "15.10.2027";
+      : "—";
 
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -820,11 +820,11 @@ export function ReportsAndBillingView({
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 14 }}>
             <div>
               <div style={{ fontSize: 12, color: "#a1a1aa", marginBottom: 4 }}>Plan</div>
-              <div style={{ fontSize: 15, fontWeight: 600, color: "#fafafa" }}>{licenseInfo?.planTier ?? "Enterprise"}</div>
+              <div style={{ fontSize: 15, fontWeight: 600, color: "#fafafa" }}>{licenseInfo?.planTier ?? "—"}</div>
             </div>
             <div>
               <div style={{ fontSize: 12, color: "#a1a1aa", marginBottom: 4 }}>Fatura Dönemi</div>
-              <div style={{ fontSize: 15, fontWeight: 600, color: "#fafafa" }}>📅 {licenseInfo?.billingCycle ?? "Yıllık"}</div>
+              <div style={{ fontSize: 15, fontWeight: 600, color: "#fafafa" }}>📅 {licenseInfo?.billingCycle ?? "—"}</div>
             </div>
             <div>
               <div style={{ fontSize: 12, color: "#a1a1aa", marginBottom: 4 }}>Geçerlilik Tarihi</div>
@@ -844,7 +844,7 @@ export function ReportsAndBillingView({
           </div>
 
           <div style={{ borderTop: "1px solid #27272a", paddingTop: 12, fontSize: 13, color: "#a1a1aa" }}>
-            🏢 Organizasyon: <strong style={{ color: "#fafafa" }}>{licenseInfo?.orgName ?? "Medicom Bilişim"}</strong>
+            🏢 Organizasyon: <strong style={{ color: "#fafafa" }}>{licenseInfo?.orgName ?? "—"}</strong>
           </div>
         </div>
 
@@ -854,7 +854,7 @@ export function ReportsAndBillingView({
             <div>
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Lisans Durumu</h2>
               <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 4 }}>
-                {licenseInfo?.orgCount ?? 1} kuruluş · {total} koltuk
+                {licenseInfo?.orgCount ?? 0} kuruluş · {total} koltuk
               </div>
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#d4d4d8", cursor: "pointer" }}>
@@ -972,7 +972,7 @@ export function ReportsAndBillingView({
   // =========================================================================
   // 3. SATIN AL
   // =========================================================================
-  const currentSeats = licenseInfo?.totalSeats ?? 30;
+  const currentSeats = licenseInfo?.totalSeats ?? 0;
   const basicUnit = unitPriceFor("Basic", basicSeats);
   const standardUnit = unitPriceFor("Standard", standardSeats);
   const enterpriseUnit = unitPriceFor("Enterprise", enterpriseSeats);

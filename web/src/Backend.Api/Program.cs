@@ -964,17 +964,17 @@ app.MapGet("/api/my-license", (HttpContext ctx, string? customerToken, AuthServi
         : allOrgs.FirstOrDefault();
 
     var devices = store.GetDeviceSummaries(scope);
-    var totalSeats = currentOrg?.MaxDevices > 0 ? currentOrg.MaxDevices : Math.Max(30, allOrgs.Sum(o => o.MaxDevices));
-    var orgCount = !string.IsNullOrWhiteSpace(scope) ? 1 : Math.Max(1, allOrgs.Count);
-    var planTier = currentOrg?.PlanTier ?? "Enterprise";
-    var expiryDate = currentOrg?.TrialEndsAtUtc ?? DateTime.UtcNow.AddYears(1);
-    var orgName = currentOrg?.Name ?? user.OrgName ?? "Medicom Bilişim";
+    var totalSeats = currentOrg is not null ? currentOrg.MaxDevices : allOrgs.Sum(o => o.MaxDevices);
+    var orgCount = !string.IsNullOrWhiteSpace(scope) ? (currentOrg is not null ? 1 : 0) : allOrgs.Count;
+    var planTier = currentOrg?.PlanTier ?? "—";
+    DateTime? expiryDate = currentOrg?.TrialEndsAtUtc;
+    var orgName = currentOrg?.Name ?? user.OrgName ?? "—";
 
     return Results.Ok(new
     {
         planTier,
-        billingCycle = "Yıllık",
-        status = "Aktif",
+        billingCycle = currentOrg is not null ? "Yıllık" : "—",
+        status = currentOrg is not null ? "Aktif" : "Tanımlı Değil",
         expiryDateUtc = expiryDate,
         usedSeats = devices.Count,
         totalSeats,
@@ -1196,8 +1196,6 @@ app.MapGet("/api/windows-update/compliance", (HttpContext ctx, string? customerT
         }
         else if (pending >= 5)
         {
-            critical = Math.Max(1, pending / 3);
-            important = pending - critical;
             status = "Kritik Risk";
         }
         else

@@ -11,7 +11,6 @@ interface HelpGuide {
   contentType: "Hızlı Başlangıç" | "Başlangıç" | "Eğitim" | "Sorun Giderme" | "Desk";
   category: string;
   readMinutes: number;
-  views: number;
   updatedAt: string;
   featured?: boolean;
   tags: string[];
@@ -47,7 +46,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Kontrol Paneli",
     readMinutes: 6,
-    views: 42,
     updatedAt: "30.11.2026",
     featured: true,
     tags: ["dashboard", "işlemler", "izleme"],
@@ -63,7 +61,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Desk",
     category: "Desk",
     readMinutes: 5,
-    views: 38,
     updatedAt: "30.11.2026",
     featured: true,
     tags: ["desk", "uzak-baglanti", "rustdesk"],
@@ -79,7 +76,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Başlangıç",
     category: "Ajan",
     readMinutes: 7,
-    views: 64,
     updatedAt: "30.11.2026",
     featured: true,
     tags: ["kurulum", "ajan", "windows", "macos", "linux"],
@@ -95,7 +91,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Hızlı Başlangıç",
     category: "Başlangıç",
     readMinutes: 5,
-    views: 51,
     updatedAt: "28.11.2026",
     tags: ["kurulum", "hizli-baslangic"],
     sections: [
@@ -110,7 +105,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Ajan",
     readMinutes: 6,
-    views: 29,
     updatedAt: "26.11.2026",
     tags: ["ajan", "envanter"],
     sections: [{ heading: "Ajan Detay Sekmeleri", body: "Herhangi bir cihaza tıklayarak donanım, disk, ağ, yazılım ve canlı telemetri geçmişini inceleyebilirsiniz." }]
@@ -122,7 +116,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Ajan",
     readMinutes: 5,
-    views: 24,
     updatedAt: "25.11.2026",
     tags: ["aktivite", "verimlilik"],
     sections: [{ heading: "Uygulama Kuralları", body: "Uygulamalar sekmesinden her yazılımı Verimli, Nötr veya Verimsiz olarak sınıflandırabilirsiniz." }]
@@ -134,7 +127,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Başlangıç",
     category: "Lisans",
     readMinutes: 4,
-    views: 31,
     updatedAt: "24.11.2026",
     tags: ["lisans", "fatura", "satin-al"],
     sections: [{ heading: "Lisans Kullanımı", body: "Lisansım sayfasında aktif koltuk kullanımınızı, geçerlilik tarihini ve ek paketlerinizi görebilirsiniz." }]
@@ -146,7 +138,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Destek Talepleri",
     readMinutes: 4,
-    views: 19,
     updatedAt: "22.11.2026",
     tags: ["ticket", "destek"],
     sections: [{ heading: "Yeni Talep Oluşturma", body: "Destek Talepleri > Yeni Talep ekranından canlı önizleme ile 8 kategoride talep açabilirsiniz." }]
@@ -158,7 +149,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Kullanıcı Yönetimi",
     readMinutes: 6,
-    views: 27,
     updatedAt: "21.11.2026",
     tags: ["kullanici", "rol", "departman"],
     sections: [{ heading: "Rol Tabanlı Erişim", body: "Rol Yönetimi sayfasında 7 yerleşik sistem rolünü inceleyebilir veya kendi özel rollerinizi tanımlayabilirsiniz." }]
@@ -170,7 +160,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Envanter",
     readMinutes: 5,
-    views: 17,
     updatedAt: "20.11.2026",
     tags: ["snmp", "ag", "engelleme"],
     sections: [{ heading: "SNMP Profilleri", body: "Switch, router, firewall ve yazıcılar için hazır SNMP profilleriyle hızlı keşif yapabilirsiniz." }]
@@ -182,7 +171,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Alarm",
     readMinutes: 4,
-    views: 23,
     updatedAt: "19.11.2026",
     tags: ["alarm", "bildirim"],
     sections: [{ heading: "Kural Oluşturma", body: "CPU, RAM, disk doluluğu, çevrimdışı kalma veya antivirüs devre dışı kalma durumlarında anlık alarm tanımlayın." }]
@@ -194,7 +182,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Güvenlik",
     readMinutes: 6,
-    views: 26,
     updatedAt: "18.11.2026",
     tags: ["guvenlik", "cvss", "uyumluluk"],
     sections: [{ heading: "CVSS Tercihleri", body: "CVSS Tercihlerim sayfasından kurumunuzun gizlilik, bütünlük ve erişilebilirlik eşiklerini özelleştirebilirsiniz." }]
@@ -206,7 +193,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Yazılım Dağıtımı",
     readMinutes: 5,
-    views: 21,
     updatedAt: "17.11.2026",
     tags: ["paket", "dagitim"],
     sections: [{ heading: "Sessiz Kurulum", body: "EXE/MSI paketlerini sessiz parametrelerle hedef cihazlara veya akıllı gruplara dağıtabilirsiniz." }]
@@ -218,7 +204,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Envanter",
     readMinutes: 5,
-    views: 25,
     updatedAt: "16.11.2026",
     tags: ["envanter", "etiket", "garanti"],
     sections: [{ heading: "AES-256-GCM Kasa", body: "Cihaz Kimlik Bilgileri modülü tüm parolaları sunucu tarafında AES-256-GCM ile şifreleyerek saklar." }]
@@ -230,7 +215,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Güncelleme",
     readMinutes: 5,
-    views: 18,
     updatedAt: "15.11.2026",
     tags: ["windows-update", "uyumluluk"],
     sections: [{ heading: "Eşzamanlılık Kontrolü", body: "Ağ bant genişliğini korumak için eşzamanlı güncelleme sayısını 1 ile 10 arasında ayarlayabilirsiniz." }]
@@ -242,7 +226,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Eğitim",
     category: "Geliştirici",
     readMinutes: 6,
-    views: 15,
     updatedAt: "14.11.2026",
     tags: ["api", "webhook"],
     sections: [{ heading: "Kimlik Doğrulama", body: "Tüm API uç noktaları Authorization: Bearer <token> başlığı ile organizasyon kapsamlı olarak çalışır." }]
@@ -254,7 +237,6 @@ const HELP_GUIDES: HelpGuide[] = [
     contentType: "Sorun Giderme",
     category: "Sorun Giderme",
     readMinutes: 6,
-    views: 47,
     updatedAt: "30.11.2026",
     tags: ["sorun", "baglanti", "tani"],
     sections: [
@@ -326,7 +308,7 @@ export function HelpAndToolsView({
   const [helpView, setHelpView] = useState<"home" | "search" | "article">("home");
   const [activeArticleId, setActiveArticleId] = useState<string | null>(null);
   const [helpGridMode, setHelpGridMode] = useState<"grid" | "list">("grid");
-  const [helpSort, setHelpSort] = useState<"priority" | "views">("priority");
+  const [helpSort, setHelpSort] = useState<"priority" | "readMinutes">("priority");
   const [showSupportFloat, setShowSupportFloat] = useState(true);
   const [feedbackVote, setFeedbackVote] = useState<"yes" | "no" | null>(null);
   const [contactMsg, setContactMsg] = useState("");
@@ -376,7 +358,7 @@ export function HelpAndToolsView({
       }
       return true;
     });
-    return helpSort === "views" ? [...list].sort((a, b) => b.views - a.views) : list;
+    return helpSort === "readMinutes" ? [...list].sort((a, b) => a.readMinutes - b.readMinutes) : list;
   }, [helpQuery, helpTypeFilter, helpSort]);
 
   if (mode === "help-center") {
@@ -399,7 +381,7 @@ export function HelpAndToolsView({
               </div>
               <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: "#fafafa" }}>{activeArticle.title}</h1>
               <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 6 }}>
-                {activeArticle.views} görüntülenme · {activeArticle.readMinutes} dk okuma · Güncelleme: {activeArticle.updatedAt}
+                {activeArticle.readMinutes} dk okuma · Güncelleme: {activeArticle.updatedAt}
               </div>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
@@ -498,9 +480,9 @@ export function HelpAndToolsView({
               placeholder="Makale, rehber, SSS ara..."
               style={{ ...inputStyle, flex: 1 }}
             />
-            <select value={helpSort} onChange={(e) => setHelpSort(e.target.value as "priority" | "views")} style={{ ...inputStyle, width: 150 }}>
+            <select value={helpSort} onChange={(e) => setHelpSort(e.target.value as "priority" | "readMinutes")} style={{ ...inputStyle, width: 150 }}>
               <option value="priority">Öncelik</option>
-              <option value="views">En Çok Okunan</option>
+              <option value="readMinutes">En Kısa Okuma</option>
             </select>
             <button onClick={() => setHelpGridMode((m) => (m === "grid" ? "list" : "grid"))} style={ghostBtn}>
               {helpGridMode === "grid" ? "☰ Liste" : "⊞ Izgara"}
@@ -521,7 +503,7 @@ export function HelpAndToolsView({
                 </div>
                 <div style={{ fontSize: 14, fontWeight: 600, color: "#fafafa", marginBottom: 6 }}>{g.title}</div>
                 <div style={{ fontSize: 12, color: "#a1a1aa", marginBottom: 10 }}>{g.summary}</div>
-                <div style={{ fontSize: 11, color: "#71717a" }}>{g.readMinutes} dk okuma · {g.views} okunma</div>
+                <div style={{ fontSize: 11, color: "#71717a" }}>{g.readMinutes} dk okuma</div>
               </div>
             ))}
           </div>
@@ -630,7 +612,7 @@ export function HelpAndToolsView({
                   <div style={{ fontSize: 14, fontWeight: 600, color: "#fafafa", marginBottom: 6 }}>{g.title}</div>
                   <div style={{ fontSize: 12, color: "#a1a1aa", lineHeight: 1.45 }}>{g.summary}</div>
                 </div>
-                <div style={{ fontSize: 11, color: "#71717a" }}>{g.views} okunma</div>
+                <div style={{ fontSize: 11, color: "#71717a" }}>Güncelleme: {g.updatedAt}</div>
               </div>
             ))}
           </div>
@@ -650,7 +632,7 @@ export function HelpAndToolsView({
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 14, fontWeight: 600, color: "#fafafa" }}>{g.title}</div>
                   <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>{g.summary}</div>
-                  <div style={{ fontSize: 11, color: "#71717a", marginTop: 4 }}>{g.category} · {g.readMinutes} dk okuma · {g.views} okunma</div>
+                  <div style={{ fontSize: 11, color: "#71717a", marginTop: 4 }}>{g.category} · {g.readMinutes} dk okuma</div>
                 </div>
               </div>
             ))}

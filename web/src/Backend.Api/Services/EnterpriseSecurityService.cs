@@ -52,9 +52,15 @@ public sealed class EnterpriseSecurityService
     // --- CVE & Compliance Audit ---
     public ComplianceReportDto EvaluateCompliance(DeviceSummaryDto device)
     {
-        var avOk = !device.AntivirusStatus.Contains("Disabled", StringComparison.OrdinalIgnoreCase) &&
-                   !device.AntivirusStatus.Contains("Off", StringComparison.OrdinalIgnoreCase);
-        var fwOk = true;
+        var avOk = !string.IsNullOrWhiteSpace(device.AntivirusStatus) &&
+                   !device.AntivirusStatus.Contains("Disabled", StringComparison.OrdinalIgnoreCase) &&
+                   !device.AntivirusStatus.Contains("Off", StringComparison.OrdinalIgnoreCase) &&
+                   !device.AntivirusStatus.Contains("Unknown", StringComparison.OrdinalIgnoreCase);
+        var fwOk = !string.IsNullOrWhiteSpace(device.FirewallStatus) &&
+                   !device.FirewallStatus.Contains("Disabled", StringComparison.OrdinalIgnoreCase) &&
+                   !device.FirewallStatus.Contains("Off", StringComparison.OrdinalIgnoreCase) &&
+                   !device.FirewallStatus.Contains("Kapalı", StringComparison.OrdinalIgnoreCase) &&
+                   !device.FirewallStatus.Contains("Unknown", StringComparison.OrdinalIgnoreCase);
         var findings = new List<CveFindingDto>();
 
         if (device.LatestInventory is not null)
