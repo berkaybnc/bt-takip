@@ -25,6 +25,8 @@ builder.Services.AddSingleton<EmployeeActivityService>();
 builder.Services.AddSingleton<OperationsStoreService>();
 builder.Services.AddSingleton<OrganizationModuleService>();
 builder.Services.AddSingleton<SystemModuleService>();
+builder.Services.AddSingleton<EmailAndSchedulerService>();
+builder.Services.AddHostedService<ScheduledReportBackgroundService>();
 
 builder.Services.AddSignalR(options =>
 {
@@ -1480,6 +1482,129 @@ app.MapGet("/api/plan/status", (HttpContext ctx, string? customerToken, AuthServ
     });
 });
 
+// --- SMTP, Notification Preferences, Scheduled Reports & Reseller Hierarchy (Phase 2) ---
+app.MapGet("/api/smtp", (HttpContext ctx, AuthService auth, EmailAndSchedulerService mailer) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(mailer.GetPublicSmtpConfig());
+});
+
+app.MapPut("/api/smtp", (SmtpConfigRecord req, HttpContext ctx, AuthService auth, EmailAndSchedulerService mailer) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)) return Results.Forbid();
+    mailer.SaveSmtpConfig(req);
+    return Results.Ok(mailer.GetPublicSmtpConfig());
+});
+
+app.MapPost("/api/smtp/test", async (TestEmailDto req, HttpContext ctx, AuthService auth, EmailAndSchedulerService mailer) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var target = string.IsNullOrWhiteSpace(req.ToEmail) ? user.Email : req.ToEmail.Trim();
+    var (ok, message) = await mailer.SendEmailAsync(
+        [target],
+        "[BT Takip] SMTP Test E-postası",
+        $"Merhaba {user.FullName},\n\nBT Takip SMTP e-posta bağlantınız başarıyla doğrulandı.\nTarih (UTC): {DateTime.UtcNow:yyyy-MM-dd HH:mm}");
+    return ok ? Results.Ok(new { ok, message }) : Results.BadRequest(new { ok, error = message });
+});
+
+app.MapGet("/api/notifications/preferences", (HttpContext ctx, AuthService auth, EmailAndSchedulerService mailer) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(mailer.GetPrefs(user.Email));
+});
+
+app.MapPut("/api/notifications/preferences", (UserNotificationPrefsRecord req, HttpContext ctx, AuthService auth, EmailAndSchedulerService mailer) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(mailer.SavePrefs(user.Email, req));
+});
+
+app.MapGet("/api/scheduled-reports", (HttpContext ctx, string? customerToken, AuthService auth, EmailAndSchedulerService mailer) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(mailer.ListSchedules(scope));
+});
+
+app.MapPost("/api/scheduled-reports", (ScheduledReportRecord req, HttpContext ctx, string? customerToken, AuthService auth, EmailAndSchedulerService mailer) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(mailer.CreateSchedule(scope, req));
+});
+
+app.MapDelete("/api/scheduled-reports/{id}", (string id, HttpContext ctx, AuthService auth, EmailAndSchedulerService mailer) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return mailer.DeleteSchedule(id) ? Results.NoContent() : Results.NotFound();
+});
+
+app.MapPost("/api/scheduled-reports/{id}/run", async (string id, HttpContext ctx, AuthService auth, EmailAndSchedulerService mailer, DeviceStore store, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var (ok, message) = await mailer.RunScheduleNowAsync(id, store, assets);
+    return ok ? Results.Ok(new { ok, message }) : Results.BadRequest(new { ok, error = message });
+});
+
+app.MapGet("/api/resellers", (HttpContext ctx, AuthService auth, TenantLicenseService tenants) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var all = tenants.GetOrganizations();
+    var resellers = all.Where(o => string.Equals(o.RoleType, "Reseller", StringComparison.OrdinalIgnoreCase)).Select(r => new
+    {
+        reseller = r,
+        customers = tenants.GetOrganizationsForReseller(r.Id).Where(c => c.Id != r.Id).ToList()
+    }).ToList();
+    return Results.Ok(resellers);
+});
+
+app.MapPost("/api/resellers", (CreateCompanyWithAdminDto req, HttpContext ctx, AuthService auth, TenantLicenseService tenants) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)) return Results.Forbid();
+
+    var resellerOrg = tenants.CreateOrganization(new OrganizationDto
+    {
+        Name = req.CompanyName.Trim(),
+        RoleType = "Reseller",
+        PlanTier = req.PlanTier,
+        MaxDevices = req.MaxDevices > 0 ? req.MaxDevices : 50
+    });
+    var resellerAdmin = auth.RegisterUser(new AuthUserDto
+    {
+        Email = req.AdminEmail.Trim(),
+        FullName = string.IsNullOrWhiteSpace(req.AdminFullName) ? $"{resellerOrg.Name} Bayi Yöneticisi" : req.AdminFullName.Trim(),
+        Role = "Reseller",
+        SystemRole = "Organizasyon Admin",
+        OrgId = resellerOrg.Id,
+        OrgName = resellerOrg.Name,
+        OrgType = "Bayi",
+        CustomerToken = resellerOrg.CustomerToken
+    }, req.AdminPassword);
+
+    return Results.Created($"/api/resellers/{resellerOrg.Id}", new { organization = resellerOrg, adminUser = resellerAdmin });
+});
+
+app.MapPost("/api/resellers/{resellerOrgId}/allocate-seats", (string resellerOrgId, SeatTransferDto req, HttpContext ctx, AuthService auth, TenantLicenseService tenants) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase) &&
+        !(string.Equals(user.Role, "Reseller", StringComparison.OrdinalIgnoreCase) && user.OrgId == resellerOrgId))
+        return Results.Forbid();
+
+    return tenants.TransferSeats(resellerOrgId, req.TargetCustomerOrgId, req.Seats)
+        ? Results.Ok(new { transferred = true })
+        : Results.BadRequest(new { error = "Yetersiz bayi koltuk bakiyesi veya geçersiz müşteri." });
+});
+
 // --- Plans & Downloads ---
 app.MapGet("/api/plans", (TenantLicenseService tenants) => Results.Ok(tenants.PlanMatrix));
 
@@ -1665,3 +1790,5 @@ app.Run("http://0.0.0.0:5100");
 public sealed record DeviceCompanyAssignDto(string? CustomerToken);
 public sealed record DeskUnattendedToggleDto(bool Enabled);
 public sealed record TwoFactorCodeDto(string Code);
+public sealed record TestEmailDto(string? ToEmail);
+public sealed record SeatTransferDto(string TargetCustomerOrgId, int Seats);

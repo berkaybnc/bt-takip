@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { AlertEvent, SecurityEvent } from "../types/api";
+import { NotificationPrefsModal } from "./Phase2AutomationModals";
 
 interface NotifItem {
   id: string;
@@ -13,14 +14,17 @@ interface NotifItem {
 }
 
 export function NotificationsView({
+  apiBase = "",
   alerts,
   securityEvents,
   onReload
 }: {
+  apiBase?: string;
   alerts: AlertEvent[];
   securityEvents: SecurityEvent[];
   onReload: () => void;
 }) {
+  const [showPrefs, setShowPrefs] = useState(false);
   const [readIds, setReadIds] = useState<string[]>([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [catTab, setCatTab] = useState<"all" | "unread" | "Performans" | "Ajan" | "Güvenlik" | "Lisans" | "Sistem">("all");
@@ -71,6 +75,7 @@ export function NotificationsView({
           <div style={{ fontSize: 12, color: "#a1a1aa" }}>Tüm sistem bildirimlerini görüntüleyin ve yönetin</div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => setShowPrefs(true)} className="btn-dark">⚙ Tercihler</button>
           <button onClick={onReload} className="btn-dark">↻ Yenile</button>
           <button onClick={markAllRead} className="btn-dark">✓ Tümünü okundu işaretle</button>
         </div>
@@ -162,6 +167,8 @@ export function NotificationsView({
           })
         )}
       </div>
+
+      {showPrefs && <NotificationPrefsModal apiBase={apiBase} onClose={() => setShowPrefs(false)} />}
     </div>
   );
 }

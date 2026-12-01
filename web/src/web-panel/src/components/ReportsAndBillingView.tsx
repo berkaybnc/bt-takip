@@ -11,6 +11,7 @@ import {
   WarrantyRecord
 } from "../types/api";
 import { NavView } from "./Sidebar";
+import { ScheduledReportsModal } from "./Phase2AutomationModals";
 
 interface MyLicenseResponse {
   planTier: string;
@@ -234,6 +235,7 @@ export function ReportsAndBillingView({
   );
   const [softwareFilterQuery, setSoftwareFilterQuery] = useState("");
   const [generatedReport, setGeneratedReport] = useState<{ title: string; headers: string[]; rows: string[][] } | null>(null);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
 
   // --- My License & Purchase State ---
   const [licenseInfo, setLicenseInfo] = useState<MyLicenseResponse | null>(null);
@@ -524,6 +526,9 @@ export function ReportsAndBillingView({
               <option value="5m">5m</option>
               <option value="manual">Manuel</option>
             </select>
+            <button onClick={() => setShowScheduleModal(true)} style={primaryBtn} title="Zamanlanmış Raporlar & SMTP">
+              ⏰ Zamanlanmış Raporlar
+            </button>
             <button onClick={() => { onReload(); notify("Veriler yenilendi."); }} style={ghostBtn} title="Yenile">↻ Yenile</button>
             <button
               onClick={() => {
@@ -783,6 +788,15 @@ export function ReportsAndBillingView({
               </table>
             </div>
           </div>
+        )}
+
+        {showScheduleModal && (
+          <ScheduledReportsModal
+            apiBase={apiBase}
+            isSuperAdmin={isSuperAdmin}
+            companyFilter={companyFilter}
+            onClose={() => setShowScheduleModal(false)}
+          />
         )}
       </div>
     );
