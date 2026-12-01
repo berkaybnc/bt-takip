@@ -102,29 +102,56 @@ public static class AgentCommandRunner
     {
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+            using var handler = new SocketsHttpHandler { MaxConnectionsPerServer = 8 };
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) };
             var baseUrl = serverUrl.TrimEnd('/');
 
-            var swPing = Stopwatch.StartNew();
-            using var pingResp = await http.GetAsync($"{baseUrl}/api/speedtest/ping", ct);
-            swPing.Stop();
-            var pingMs = Math.Round(swPing.Elapsed.TotalMilliseconds, 1);
+            // 1 warmup ping (establishes TLS/HTTP2) + 3 measured pings -> take lowest clean RTT
+            using (await http.GetAsync($"{baseUrl}/api/speedtest/ping", ct)) { }
+            var bestPing = double.MaxValue;
+            for (var i = 0; i < 3; i++)
+            {
+                var swPing = Stopwatch.StartNew();
+                using var pingResp = await http.GetAsync($"{baseUrl}/api/speedtest/ping?i={i}", ct);
+                swPing.Stop();
+                if (swPing.Elapsed.TotalMilliseconds < bestPing)
+                    bestPing = swPing.Elapsed.TotalMilliseconds;
+            }
+            var pingMs = Math.Round(bestPing == double.MaxValue ? 0 : bestPing, 1);
 
+            // Multi-stream download (4 parallel x 4 MB = 16 MB) to saturate link past TCP slow-start
+            const int downStreams = 4;
+            const int downMbEach = 4;
             var swDown = Stopwatch.StartNew();
-            var bytes = await http.GetByteArrayAsync($"{baseUrl}/api/speedtest/download?mb=4", ct);
+            var downTasks = Enumerable.Range(0, downStreams)
+                .Select(i => http.GetByteArrayAsync($"{baseUrl}/api/speedtest/download?mb={downMbEach}&s={i}&r={Guid.NewGuid():N}", ct))
+                .ToArray();
+            var downChunks = await Task.WhenAll(downTasks);
             swDown.Stop();
-            var downMbps = swDown.Elapsed.TotalSeconds > 0
-                ? Math.Round((bytes.Length * 8.0) / (swDown.Elapsed.TotalSeconds * 1_000_000.0), 2)
+            var totalDownBytes = downChunks.Sum(c => (long)c.Length);
+            var downMbps = swDown.Elapsed.TotalSeconds > 0.05
+                ? Math.Round((totalDownBytes * 8.0) / (swDown.Elapsed.TotalSeconds * 1_000_000.0), 2)
                 : 0;
 
+            // Multi-stream upload (4 parallel x 2 MB = 8 MB)
+            const int upStreams = 4;
             var payload = new byte[2 * 1024 * 1024];
             Random.Shared.NextBytes(payload);
             var swUp = Stopwatch.StartNew();
-            using var content = new ByteArrayContent(payload);
-            using var upResp = await http.PostAsync($"{baseUrl}/api/speedtest/upload", content, ct);
+            var upTasks = Enumerable.Range(0, upStreams)
+                .Select(async i =>
+                {
+                    using var content = new ByteArrayContent(payload);
+                    content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+                    using var resp = await http.PostAsync($"{baseUrl}/api/speedtest/upload?s={i}", content, ct);
+                    return resp.IsSuccessStatusCode ? (long)payload.Length : 0L;
+                })
+                .ToArray();
+            var upResults = await Task.WhenAll(upTasks);
             swUp.Stop();
-            var upMbps = swUp.Elapsed.TotalSeconds > 0
-                ? Math.Round((payload.Length * 8.0) / (swUp.Elapsed.TotalSeconds * 1_000_000.0), 2)
+            var totalUpBytes = upResults.Sum();
+            var upMbps = swUp.Elapsed.TotalSeconds > 0.05
+                ? Math.Round((totalUpBytes * 8.0) / (swUp.Elapsed.TotalSeconds * 1_000_000.0), 2)
                 : 0;
 
             return (downMbps, upMbps, pingMs);

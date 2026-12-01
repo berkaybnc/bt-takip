@@ -473,7 +473,16 @@ public sealed class SystemInventoryCollector
         }
         else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            var s = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_BIOS).SerialNumber\"").Trim();
+            const string psSerial =
+                "$bad = @('','0','none','default string','to be filled by o.e.m.','system serial number','not applicable','chassis serial number');" +
+                "$cands = @(" +
+                "  (Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue).SerialNumber," +
+                "  (Get-CimInstance Win32_ComputerSystemProduct -ErrorAction SilentlyContinue).IdentifyingNumber," +
+                "  (Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue).SerialNumber," +
+                "  (Get-CimInstance Win32_ComputerSystemProduct -ErrorAction SilentlyContinue).UUID" +
+                ");" +
+                "foreach ($v in $cands) { if ($v) { $t = $v.ToString().Trim(); if ($t.Length -ge 4 -and -not ($bad -contains $t.ToLowerInvariant()) -and -not ($t -match '^[0\\-]+$')) { Write-Output $t; break } } }";
+            var s = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psSerial}\"").Trim();
             if (!string.IsNullOrWhiteSpace(s)) return s;
         }
         else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/sys/class/dmi/id/product_serial"))
@@ -659,7 +668,7 @@ public sealed class SystemInventoryCollector
             };
             process.Start();
             var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(2000);
+            process.WaitForExit(8000);
             return output;
         }
         catch

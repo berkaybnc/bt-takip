@@ -87,20 +87,30 @@ public sealed class AdvancedMonitoringCollector(SystemInventoryCollector baseCol
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                var raw = RunCommand("powershell",
-                    "-NoProfile -Command \"(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | Select-Object -First 1).CurrentTemperature\"");
-                if (double.TryParse(raw.Trim(), out var tenthsKelvin) && tenthsKelvin > 2732)
-                {
-                    cpuTemp = Math.Round((tenthsKelvin / 10.0) - 273.15, 1);
-                }
+                const string psThermal =
+                    "$cpu = $null; $gpu = $null;" +
+                    "try { $tz = Get-CimInstance -Namespace root/CIMV2 -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue | Where-Object { $_.Temperature -gt 273 -and $_.Temperature -lt 400 } | Select-Object -First 1; if ($tz) { $cpu = [Math]::Round($tz.Temperature - 273.15, 1) } } catch {};" +
+                    "if ($null -eq $cpu) { try { $ac = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | Select-Object -First 1; if ($ac -and $ac.CurrentTemperature -gt 2732) { $cpu = [Math]::Round(($ac.CurrentTemperature / 10.0) - 273.15, 1) } } catch {} };" +
+                    "foreach ($ns in @('root/LibreHardwareMonitor','root/OpenHardwareMonitor')) { try { $sensors = Get-CimInstance -Namespace $ns -ClassName Sensor -ErrorAction SilentlyContinue | Where-Object { $_.SensorType -eq 'Temperature' -and $_.Value -gt 0 -and $_.Value -lt 130 }; if ($sensors) { if ($null -eq $cpu) { $c = $sensors | Where-Object { $_.Name -match 'CPU|Package|Core' } | Select-Object -First 1; if ($c) { $cpu = [Math]::Round([double]$c.Value, 1) } }; if ($null -eq $gpu) { $g = $sensors | Where-Object { $_.Name -match 'GPU' } | Select-Object -First 1; if ($g) { $gpu = [Math]::Round([double]$g.Value, 1) } } } } catch {} };" +
+                    "Write-Output ($cpu.ToString() + '|' + $gpu.ToString())";
+
+                var raw = RunCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psThermal}\"").Trim();
+                var parts = raw.Split('|');
+                if (parts.Length >= 1 && double.TryParse(parts[0].Trim(), System.Globalization.CultureInfo.InvariantCulture, out var parsedCpu) && parsedCpu > 5 && parsedCpu < 125)
+                    cpuTemp = Math.Round(parsedCpu, 1);
+                if (parts.Length >= 2 && double.TryParse(parts[1].Trim(), System.Globalization.CultureInfo.InvariantCulture, out var parsedGpu) && parsedGpu > 5 && parsedGpu < 130)
+                    gpuTemp = Math.Round(parsedGpu, 1);
             }
 
             // Real GPU temperature via nvidia-smi when available
-            var gpuRaw = RunCommand("nvidia-smi", "--query-gpu=temperature.gpu --format=csv,noheader,nounits");
-            var firstLine = gpuRaw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
-            if (double.TryParse(firstLine, out var g) && g > 0 && g < 130)
+            if (!gpuTemp.HasValue)
             {
-                gpuTemp = Math.Round(g, 1);
+                var gpuRaw = RunCommand("nvidia-smi", "--query-gpu=temperature.gpu --format=csv,noheader,nounits");
+                var firstLine = gpuRaw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+                if (double.TryParse(firstLine, System.Globalization.CultureInfo.InvariantCulture, out var g) && g > 0 && g < 130)
+                {
+                    gpuTemp = Math.Round(g, 1);
+                }
             }
         }
         catch
@@ -234,7 +244,7 @@ public sealed class AdvancedMonitoringCollector(SystemInventoryCollector baseCol
             };
             proc.Start();
             var output = proc.StandardOutput.ReadToEnd();
-            proc.WaitForExit(2500);
+            proc.WaitForExit(8000);
             return output;
         }
         catch

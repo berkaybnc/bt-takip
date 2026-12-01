@@ -1722,8 +1722,9 @@ app.MapPost("/api/resellers/{resellerOrgId}/allocate-seats", (string resellerOrg
 // --- SpeedTest Endpoints (Phase 3.3) ---
 app.MapGet("/api/speedtest/ping", () => Results.Ok(new { pong = true, utc = DateTime.UtcNow }));
 
-app.MapGet("/api/speedtest/download", (int? mb) =>
+app.MapGet("/api/speedtest/download", (HttpContext ctx, int? mb) =>
 {
+    ctx.Response.Headers.CacheControl = "no-store, no-cache, no-transform";
     var sizeMb = Math.Clamp(mb ?? 4, 1, 16);
     var payload = new byte[sizeMb * 1024 * 1024];
     Random.Shared.NextBytes(payload);
