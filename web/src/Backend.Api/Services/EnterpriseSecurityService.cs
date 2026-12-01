@@ -23,7 +23,7 @@ public sealed class EnterpriseSecurityService
     {
         var secret = GenerateBase32Secret(20);
         _totpSecrets[email] = secret;
-        var uri = $"otpauth://totp/ITPlatform:{Uri.EscapeDataString(email)}?secret={secret}&issuer=ITPlatform&digits=6&period=30";
+        var uri = $"otpauth://totp/BT-Takip:{Uri.EscapeDataString(email)}?secret={secret}&issuer=BT-Takip&digits=6&period=30";
 
         return new TwoFactorSetupDto
         {
@@ -33,14 +33,15 @@ public sealed class EnterpriseSecurityService
         };
     }
 
-    public bool VerifyTwoFactorCode(string email, string code)
-    {
-        if (!_totpSecrets.TryGetValue(email, out var secret)) return false;
-        var cleanCode = code.Replace(" ", string.Empty).Trim();
-        var keyBytes = Base32Decode(secret);
-        var currentStep = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
+    public string? GetPendingSecret(string email) =>
+        _totpSecrets.TryGetValue(email, out var secret) ? secret : null;
 
-        // Allow +/- 1 time step (30s clock skew)
+    public bool VerifyCodeWithSecret(string secretBase32, string code)
+    {
+        if (string.IsNullOrWhiteSpace(secretBase32) || string.IsNullOrWhiteSpace(code)) return false;
+        var cleanCode = code.Replace(" ", string.Empty).Trim();
+        var keyBytes = Base32Decode(secretBase32);
+        var currentStep = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
         for (var offset = -1; offset <= 1; offset++)
         {
             if (ComputeTotp(keyBytes, currentStep + offset) == cleanCode)
@@ -48,6 +49,9 @@ public sealed class EnterpriseSecurityService
         }
         return false;
     }
+
+    public bool VerifyTwoFactorCode(string email, string code) =>
+        _totpSecrets.TryGetValue(email, out var secret) && VerifyCodeWithSecret(secret, code);
 
     // --- CVE & Compliance Audit ---
     public ComplianceReportDto EvaluateCompliance(DeviceSummaryDto device)

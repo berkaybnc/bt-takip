@@ -46,17 +46,44 @@ public sealed class UpdateOperationRecord
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
+public sealed class FeedbackRecord
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+    public string ScopeKey { get; set; } = "global";
+    public string UserEmail { get; set; } = string.Empty;
+    public string UserName { get; set; } = string.Empty;
+    public string Priority { get; set; } = "Orta"; // Düşük | Orta | Yüksek | Kritik
+    public string Message { get; set; } = string.Empty;
+    public List<UploadedFileMeta> Attachments { get; set; } = [];
+    public string Status { get; set; } = "Yeni"; // Yeni | İncelendi | Yanıtlandı
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class UploadedFileMeta
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..12].ToLowerInvariant();
+    public string FileName { get; set; } = string.Empty;
+    public string ContentType { get; set; } = "application/octet-stream";
+    public long SizeBytes { get; set; }
+    public string UploadedBy { get; set; } = string.Empty;
+    public DateTime UploadedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class SystemModuleService
 {
     private const string AuditLogsFile = "audit-logs.json";
     private const string UserSessionsFile = "user-sessions.json";
     private const string UpdateOpsFile = "update-operations.json";
     private const string ToolDownloadsFile = "tool-downloads.json";
+    private const string FeedbackFile = "feedback.json";
+    private const string UploadsMetaFile = "uploads-meta.json";
 
     private readonly ConcurrentQueue<AuditLogRecord> _auditLogs = new();
     private readonly ConcurrentDictionary<string, UserSessionRecord> _userSessions = new();
     private readonly ConcurrentDictionary<string, UpdateOperationRecord> _updateOps = new();
     private readonly ConcurrentDictionary<string, int> _toolDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, FeedbackRecord> _feedbacks = new();
+    private readonly ConcurrentDictionary<string, UploadedFileMeta> _uploads = new();
     private readonly object _auditLock = new();
 
     public SystemModuleService()
@@ -69,6 +96,10 @@ public sealed class SystemModuleService
             _updateOps[op.Id] = op;
         foreach (var kv in PersistentStoreHelper.Load<Dictionary<string, int>>(ToolDownloadsFile) ?? [])
             _toolDownloads[kv.Key] = kv.Value;
+        foreach (var fb in PersistentStoreHelper.Load<List<FeedbackRecord>>(FeedbackFile) ?? [])
+            _feedbacks[fb.Id] = fb;
+        foreach (var up in PersistentStoreHelper.Load<List<UploadedFileMeta>>(UploadsMetaFile) ?? [])
+            _uploads[up.Id] = up;
     }
 
     private static string NormalizeScope(string? scope) =>
@@ -168,5 +199,37 @@ public sealed class SystemModuleService
         var updated = _toolDownloads.AddOrUpdate(toolId, 1, (_, prev) => prev + 1);
         PersistentStoreHelper.Save(ToolDownloadsFile, _toolDownloads.ToDictionary(k => k.Key, v => v.Value));
         return updated;
+    }
+
+    // --- Uploads & Feedback ---
+    public UploadedFileMeta SaveUploadMeta(UploadedFileMeta meta)
+    {
+        _uploads[meta.Id] = meta;
+        PersistentStoreHelper.Save(UploadsMetaFile, _uploads.Values.ToList());
+        return meta;
+    }
+
+    public UploadedFileMeta? GetUploadMeta(string id) =>
+        _uploads.TryGetValue(id, out var meta) ? meta : null;
+
+    public FeedbackRecord AddFeedback(string? scope, FeedbackRecord rec)
+    {
+        rec.Id = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        rec.ScopeKey = NormalizeScope(scope);
+        rec.CreatedAtUtc = DateTime.UtcNow;
+        _feedbacks[rec.Id] = rec;
+        PersistentStoreHelper.Save(FeedbackFile, _feedbacks.Values.ToList());
+        return rec;
+    }
+
+    public IReadOnlyList<FeedbackRecord> ListFeedbacks(string? scope)
+    {
+        var list = _feedbacks.Values.AsEnumerable();
+        if (!string.IsNullOrWhiteSpace(scope))
+        {
+            var s = NormalizeScope(scope);
+            list = list.Where(f => string.Equals(f.ScopeKey, s, StringComparison.OrdinalIgnoreCase));
+        }
+        return list.OrderByDescending(f => f.CreatedAtUtc).ToList();
     }
 }

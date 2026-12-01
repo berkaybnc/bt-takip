@@ -20,6 +20,7 @@ public sealed record AuthUserDto
     public string Country { get; init; } = string.Empty;
     public string City { get; init; } = string.Empty;
     public string District { get; init; } = string.Empty;
+    public bool TwoFactorEnabled { get; init; }
     public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
 }
 
@@ -72,7 +73,7 @@ public sealed record CreateInvitationRequestDto(
     int? MaxUses,
     bool Unlimited);
 
-public sealed record LoginRequestDto(string Email, string Password);
+public sealed record LoginRequestDto(string Email, string Password, string? TotpCode = null);
 
 public sealed record CreateCompanyWithAdminDto
 {
@@ -90,6 +91,7 @@ public sealed class AuthService
     {
         public required AuthUserDto Profile { get; init; }
         public required string PasswordHash { get; init; }
+        public string? TwoFactorSecret { get; init; }
     }
 
     private const string UsersFileName = "users.json";
@@ -159,6 +161,43 @@ public sealed class AuthService
         return (token, stored.Profile);
     }
 
+    public bool RequiresTwoFactor(string email, string password, out string? secret)
+    {
+        secret = null;
+        if (!_usersByEmail.TryGetValue(email.Trim(), out var stored)) return false;
+        if (!string.Equals(stored.Profile.Status, "Aktif", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!VerifyPassword(password, stored.PasswordHash)) return false;
+        if (!stored.Profile.TwoFactorEnabled || string.IsNullOrWhiteSpace(stored.TwoFactorSecret)) return false;
+        secret = stored.TwoFactorSecret;
+        return true;
+    }
+
+    public bool EnableTwoFactor(string email, string secretBase32)
+    {
+        if (!_usersByEmail.TryGetValue(email.Trim(), out var stored)) return false;
+        _usersByEmail[email.Trim()] = new StoredUser
+        {
+            Profile = stored.Profile with { TwoFactorEnabled = true },
+            PasswordHash = stored.PasswordHash,
+            TwoFactorSecret = secretBase32
+        };
+        PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
+        return true;
+    }
+
+    public bool DisableTwoFactor(string email)
+    {
+        if (!_usersByEmail.TryGetValue(email.Trim(), out var stored)) return false;
+        _usersByEmail[email.Trim()] = new StoredUser
+        {
+            Profile = stored.Profile with { TwoFactorEnabled = false },
+            PasswordHash = stored.PasswordHash,
+            TwoFactorSecret = null
+        };
+        PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
+        return true;
+    }
+
     public AuthUserDto? ValidateToken(string? bearerHeader)
     {
         if (string.IsNullOrWhiteSpace(bearerHeader)) return null;
@@ -225,7 +264,8 @@ public sealed class AuthService
         _usersByEmail[updatedProfile.Email.Trim()] = new StoredUser
         {
             Profile = updatedProfile,
-            PasswordHash = newHash
+            PasswordHash = newHash,
+            TwoFactorSecret = existing.TwoFactorSecret
         };
         PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
         return updatedProfile;
@@ -238,7 +278,7 @@ public sealed class AuthService
         if (existing.Profile.Id == "USR-ROOT" && status == "Silindi") return null;
 
         var updated = existing.Profile with { Status = status };
-        _usersByEmail[updated.Email.Trim()] = new StoredUser { Profile = updated, PasswordHash = existing.PasswordHash };
+        _usersByEmail[updated.Email.Trim()] = new StoredUser { Profile = updated, PasswordHash = existing.PasswordHash, TwoFactorSecret = existing.TwoFactorSecret };
         PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
         return updated;
     }

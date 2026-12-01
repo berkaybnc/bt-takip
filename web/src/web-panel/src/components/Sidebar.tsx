@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { AppLang, trLabel } from "../lib/i18n";
 
 export type NavView =
   | "dashboard"
@@ -204,11 +205,15 @@ const SECTIONS: { title: string; items: NavNode[] }[] = [
 export function Sidebar({
   activeView,
   onSelectView,
-  onLogout
+  onLogout,
+  onOpenFeedback,
+  lang = "tr"
 }: {
   activeView: NavView;
   onSelectView: (view: NavView) => void;
   onLogout: () => void;
+  onOpenFeedback?: () => void;
+  lang?: AppLang;
 }) {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -263,7 +268,7 @@ export function Sidebar({
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Menüde ara..."
+          placeholder={trLabel("Menüde ara...", lang)}
           className="input-dark"
           style={{ width: "100%", fontSize: 12, padding: "7px 10px" }}
         />
@@ -274,15 +279,15 @@ export function Sidebar({
         {SECTIONS.map((sec) => {
           const visibleItems = sec.items.filter((item) => {
             if (!q) return true;
-            if (item.label.toLowerCase().includes(q)) return true;
-            return item.children?.some((c) => c.label.toLowerCase().includes(q));
+            if (trLabel(item.label, lang).toLowerCase().includes(q) || item.label.toLowerCase().includes(q)) return true;
+            return item.children?.some((c) => trLabel(c.label, lang).toLowerCase().includes(q) || c.label.toLowerCase().includes(q));
           });
           if (visibleItems.length === 0) return null;
 
           return (
             <div key={sec.title} style={{ marginTop: 12 }}>
               <div style={{ fontSize: 11, fontWeight: 600, color: "#71717a", padding: "4px 10px", marginBottom: 2 }}>
-                {sec.title}
+                {trLabel(sec.title, lang)}
               </div>
 
               {visibleItems.map((item) => {
@@ -310,7 +315,7 @@ export function Sidebar({
                       >
                         <span style={{ display: "flex", alignItems: "center", gap: 9 }}>
                           <span style={{ fontSize: 13, width: 18, textAlign: "center" }}>{item.icon}</span>
-                          <span>{item.label}</span>
+                          <span>{trLabel(item.label, lang)}</span>
                         </span>
                         <span style={{ fontSize: 11, color: "#71717a" }}>{isOpen ? "⌄" : "›"}</span>
                       </button>
@@ -318,7 +323,7 @@ export function Sidebar({
                       {isOpen && (
                         <div style={{ paddingLeft: 26, marginBottom: 4 }}>
                           {item.children
-                            .filter((c) => !q || c.label.toLowerCase().includes(q) || item.label.toLowerCase().includes(q))
+                            .filter((c) => !q || trLabel(c.label, lang).toLowerCase().includes(q) || c.label.toLowerCase().includes(q) || trLabel(item.label, lang).toLowerCase().includes(q))
                             .map((child) => {
                               const isActive = activeView === child.id;
                               return (
@@ -339,7 +344,7 @@ export function Sidebar({
                                     cursor: "pointer"
                                   }}
                                 >
-                                  {child.label}
+                                  {trLabel(child.label, lang)}
                                 </button>
                               );
                             })}
@@ -372,7 +377,7 @@ export function Sidebar({
                     }}
                   >
                     <span style={{ fontSize: 13, width: 18, textAlign: "center" }}>{item.icon}</span>
-                    <span>{item.label}</span>
+                    <span>{trLabel(item.label, lang)}</span>
                   </button>
                 );
               })}
@@ -384,16 +389,16 @@ export function Sidebar({
       {/* Bottom Footer */}
       <div style={{ borderTop: "1px solid #26262a", padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
         <button
-          onClick={() => onSelectView("tickets")}
+          onClick={() => (onOpenFeedback ? onOpenFeedback() : onSelectView("tickets"))}
           style={{ background: "transparent", border: "none", color: "#3b82f6", fontSize: 12, fontWeight: 500, textAlign: "left", padding: "5px 8px", cursor: "pointer" }}
         >
-          💬 Geri Bildirim Gönder
+          💬 {trLabel("Geri Bildirim Gönder", lang)}
         </button>
         <button
           onClick={onLogout}
           style={{ background: "transparent", border: "none", color: "#ef4444", fontSize: 12, fontWeight: 500, textAlign: "left", padding: "5px 8px", cursor: "pointer" }}
         >
-          ↪ Çıkış Yap
+          ↪ {trLabel("Çıkış Yap", lang)}
         </button>
       </div>
     </aside>

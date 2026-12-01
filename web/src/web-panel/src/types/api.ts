@@ -6,6 +6,7 @@ export interface AuthUser {
   orgId?: string | null;
   orgName?: string | null;
   customerToken?: string | null;
+  twoFactorEnabled?: boolean;
 }
 
 export interface DiskInfo {

@@ -71,13 +71,26 @@ app.MapGet("/api/health", () => Results.Ok(new
     timestampUtc = DateTime.UtcNow
 }));
 
-app.MapPost("/api/auth/login", (LoginRequestDto req, HttpContext ctx, AuthService auth, SystemModuleService sysMod) =>
+app.MapPost("/api/auth/login", (LoginRequestDto req, HttpContext ctx, AuthService auth, EnterpriseSecurityService security, SystemModuleService sysMod) =>
 {
-    var result = auth.Authenticate(req.Email, req.Password);
     var ip = ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',').FirstOrDefault()?.Trim()
              ?? ctx.Connection.RemoteIpAddress?.ToString()
              ?? "-";
     var ua = ctx.Request.Headers.UserAgent.ToString();
+
+    if (auth.RequiresTwoFactor(req.Email, req.Password, out var totpSecret))
+    {
+        if (string.IsNullOrWhiteSpace(req.TotpCode))
+        {
+            return Results.Ok(new { requiresTwoFactor = true });
+        }
+        if (!security.VerifyCodeWithSecret(totpSecret!, req.TotpCode))
+        {
+            return Results.BadRequest(new { error = "2FA doğrulama kodu geçersiz.", requiresTwoFactor = true });
+        }
+    }
+
+    var result = auth.Authenticate(req.Email, req.Password);
 
     if (result is null)
     {
@@ -114,6 +127,57 @@ app.MapPost("/api/auth/login", (LoginRequestDto req, HttpContext ctx, AuthServic
     });
 
     return Results.Ok(new { token = result.Value.Token, user = result.Value.User });
+});
+
+app.MapPost("/api/auth/2fa/setup", (HttpContext ctx, AuthService auth, EnterpriseSecurityService security) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(security.SetupTwoFactor(user.Email));
+});
+
+app.MapPost("/api/auth/2fa/verify", (TwoFactorCodeDto req, HttpContext ctx, AuthService auth, EnterpriseSecurityService security, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var secret = security.GetPendingSecret(user.Email);
+    if (string.IsNullOrWhiteSpace(secret) || !security.VerifyCodeWithSecret(secret, req.Code))
+        return Results.BadRequest(new { error = "Doğrulama kodu geçersiz. Lütfen authenticator uygulamanızdaki 6 haneli kodu tekrar girin." });
+
+    auth.EnableTwoFactor(user.Email, secret);
+    sysMod.LogAudit(new AuditLogRecord
+    {
+        ScopeKey = string.IsNullOrWhiteSpace(scope) ? "global" : scope,
+        Severity = "Bilgi",
+        Action = "Kullanıcı güncellendi",
+        OrganizationName = user.OrgName ?? "Medicom Bilişim",
+        EntityType = "Kullanıcı",
+        Details = $"İki faktörlü doğrulama (2FA) etkinleştirildi: {user.Email}",
+        ActorName = user.Email,
+        ActorType = "Kullanıcı",
+        Result = "Başarılı"
+    });
+    return Results.Ok(new { twoFactorEnabled = true });
+});
+
+app.MapPost("/api/auth/2fa/disable", (HttpContext ctx, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    auth.DisableTwoFactor(user.Email);
+    sysMod.LogAudit(new AuditLogRecord
+    {
+        ScopeKey = string.IsNullOrWhiteSpace(scope) ? "global" : scope,
+        Severity = "Uyarı",
+        Action = "Kullanıcı güncellendi",
+        OrganizationName = user.OrgName ?? "Medicom Bilişim",
+        EntityType = "Kullanıcı",
+        Details = $"İki faktörlü doğrulama (2FA) devre dışı bırakıldı: {user.Email}",
+        ActorName = user.Email,
+        ActorType = "Kullanıcı",
+        Result = "Başarılı"
+    });
+    return Results.Ok(new { twoFactorEnabled = false });
 });
 
 app.MapGet("/api/auth/me", (HttpContext ctx, AuthService auth) =>
@@ -1324,6 +1388,98 @@ Write-Host "Tamamlandi! Zip dosyasi: $zipPath | Destek Kodu: $code" -ForegroundC
     return Results.File(System.Text.Encoding.UTF8.GetBytes(script), "application/octet-stream", "BT-Takip-Tani-Toplayici.ps1");
 });
 
+// --- Uploads & Feedback (Persistent under /app/data/uploads) ---
+var uploadsDir = Path.Combine(
+    Environment.GetEnvironmentVariable("DATA_DIR") ?? Path.Combine(AppContext.BaseDirectory, "data"),
+    "uploads");
+Directory.CreateDirectory(uploadsDir);
+
+app.MapPost("/api/uploads", async (HttpContext ctx, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!ctx.Request.HasFormContentType) return Results.BadRequest(new { error = "Multipart form bekleniyor." });
+
+    var form = await ctx.Request.ReadFormAsync();
+    var file = form.Files.FirstOrDefault();
+    if (file is null || file.Length == 0) return Results.BadRequest(new { error = "Dosya seçilmedi." });
+    if (file.Length > 15 * 1024 * 1024) return Results.BadRequest(new { error = "Dosya boyutu en fazla 15 MB olabilir." });
+
+    var safeName = Path.GetFileName(file.FileName);
+    var id = Guid.NewGuid().ToString("N")[..12].ToLowerInvariant();
+    var diskPath = Path.Combine(uploadsDir, id);
+
+    await using (var fs = File.Create(diskPath))
+    {
+        await file.CopyToAsync(fs);
+    }
+
+    var meta = sysMod.SaveUploadMeta(new UploadedFileMeta
+    {
+        Id = id,
+        FileName = safeName,
+        ContentType = string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType,
+        SizeBytes = file.Length,
+        UploadedBy = user.Email
+    });
+    return Results.Ok(meta);
+});
+
+app.MapGet("/api/uploads/{id}", (string id, HttpContext ctx, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var meta = sysMod.GetUploadMeta(id);
+    var diskPath = Path.Combine(uploadsDir, Path.GetFileName(id));
+    if (meta is null || !File.Exists(diskPath)) return Results.NotFound();
+    return Results.File(diskPath, meta.ContentType, meta.FileName);
+});
+
+app.MapGet("/api/feedback", (HttpContext ctx, string? customerToken, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(sysMod.ListFeedbacks(scope));
+});
+
+app.MapPost("/api/feedback", (FeedbackRecord req, HttpContext ctx, string? customerToken, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    if (string.IsNullOrWhiteSpace(req.Message)) return Results.BadRequest(new { error = "Mesaj boş olamaz." });
+    req.UserEmail = user.Email;
+    req.UserName = user.FullName;
+    var saved = sysMod.AddFeedback(scope, req);
+    return Results.Ok(saved);
+});
+
+app.MapGet("/api/plan/status", (HttpContext ctx, string? customerToken, AuthService auth, TenantLicenseService tenants, DeviceStore store) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+
+    var allOrgs = tenants.GetOrganizations();
+    var currentOrg = !string.IsNullOrWhiteSpace(scope) ? tenants.FindByToken(scope) : allOrgs.FirstOrDefault();
+    var devices = store.GetDeviceSummaries(scope);
+    var tier = currentOrg?.PlanTier ?? "Standard";
+    var maxDevices = currentOrg?.MaxDevices ?? allOrgs.Sum(o => o.MaxDevices);
+    var trialDaysRemaining = currentOrg?.TrialEndsAtUtc is DateTime te
+        ? Math.Max(0, (int)Math.Ceiling((te - DateTime.UtcNow).TotalDays))
+        : 0;
+
+    return Results.Ok(new
+    {
+        orgName = currentOrg?.Name ?? user.OrgName ?? "—",
+        planTier = tier,
+        usedSeats = devices.Count,
+        maxSeats = maxDevices,
+        overLimit = maxDevices > 0 && devices.Count > maxDevices,
+        trialEndsAtUtc = currentOrg?.TrialEndsAtUtc,
+        trialDaysRemaining,
+        features = tenants.GetFeaturesForTier(tier)
+    });
+});
+
 // --- Plans & Downloads ---
 app.MapGet("/api/plans", (TenantLicenseService tenants) => Results.Ok(tenants.PlanMatrix));
 
@@ -1508,3 +1664,4 @@ app.Run("http://0.0.0.0:5100");
 
 public sealed record DeviceCompanyAssignDto(string? CustomerToken);
 public sealed record DeskUnattendedToggleDto(bool Enabled);
+public sealed record TwoFactorCodeDto(string Code);

@@ -22,9 +22,11 @@ import { OrganizationModuleView } from "../components/OrganizationModuleView";
 import { ReportsAndBillingView } from "../components/ReportsAndBillingView";
 import { SystemManagementView } from "../components/SystemManagementView";
 import { HelpAndToolsView } from "../components/HelpAndToolsView";
+import { Security2FAModal, FeedbackModal } from "../components/ProfileAndFeedbackModals";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
 import { LoginView } from "../components/LoginView";
 import { authFetch, getStoredToken, setStoredToken } from "../lib/authFetch";
+import { AppLang, getStoredLang, setStoredLang, trLabel } from "../lib/i18n";
 import {
   AgentsListView,
   OrganizationsAndLicensesView
@@ -55,6 +57,10 @@ export default function ControlPanelPage() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [showBanner, setShowBanner] = useState(true);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [show2FAModal, setShow2FAModal] = useState(false);
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [lang, setLang] = useState<AppLang>("tr");
+  const [planStatus, setPlanStatus] = useState<{ planTier: string; usedSeats: number; maxSeats: number; overLimit: boolean; trialDaysRemaining: number } | null>(null);
   const [searchText, setSearchText] = useState("");
   const [toast, setToast] = useState("");
   const [lastUpdated, setLastUpdated] = useState("-");
@@ -74,6 +80,7 @@ export default function ControlPanelPage() {
   const [activityHistory, setActivityHistory] = useState<ActivityPoint[]>([]);
 
   useEffect(() => {
+    setLang(getStoredLang());
     const token = getStoredToken();
     if (!token) {
       setAuthChecked(true);
@@ -99,7 +106,7 @@ export default function ControlPanelPage() {
     if (!user) return;
     const scopeQs = user.role === "SuperAdmin" && companyFilter ? `?customerToken=${encodeURIComponent(companyFilter)}` : "";
     try {
-      const [devR, alertR, ticketR, sessR, secR, ruleR, orgR, assetR, trashR, vaultR, actR, warR, licR] =
+      const [devR, alertR, ticketR, sessR, secR, ruleR, orgR, assetR, trashR, vaultR, actR, warR, licR, planR] =
         await Promise.all([
           authFetch(`${API_BASE}/api/devices${scopeQs}`),
           authFetch(`${API_BASE}/api/alerts${scopeQs}`),
@@ -113,7 +120,8 @@ export default function ControlPanelPage() {
           authFetch(`${API_BASE}/api/vault`),
           authFetch(`${API_BASE}/api/activity`),
           authFetch(`${API_BASE}/api/warranties`),
-          authFetch(`${API_BASE}/api/licenses`)
+          authFetch(`${API_BASE}/api/licenses`),
+          authFetch(`${API_BASE}/api/plan/status${scopeQs}`)
         ]);
 
       if (devR.status === 401) {
@@ -134,6 +142,7 @@ export default function ControlPanelPage() {
       if (actR.ok) setActivityHistory(await actR.json());
       if (warR.ok) setWarranties(await warR.json());
       if (licR.ok) setLicenses(await licR.json());
+      if (planR.ok) setPlanStatus(await planR.json());
       setLastUpdated(new Date().toLocaleTimeString("tr-TR"));
     } catch {
       setToast("Backend API (http://localhost:5100) çalışmıyor.");
@@ -250,7 +259,13 @@ export default function ControlPanelPage() {
 
   return (
     <div style={{ display: "flex", minHeight: "100vh", background: "#121214" }}>
-      <Sidebar activeView={activeView} onSelectView={setActiveView} onLogout={handleLogout} />
+      <Sidebar
+        activeView={activeView}
+        onSelectView={setActiveView}
+        onLogout={handleLogout}
+        onOpenFeedback={() => setShowFeedbackModal(true)}
+        lang={lang}
+      />
 
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
         {/* Top Navbar */}
@@ -301,8 +316,20 @@ export default function ControlPanelPage() {
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <button
+              onClick={() => {
+                const next: AppLang = lang === "tr" ? "en" : "tr";
+                setLang(next);
+                setStoredLang(next);
+              }}
+              className="btn-dark"
+              title="Dil / Language"
+              style={{ padding: "6px 9px", fontSize: 11, fontWeight: 700 }}
+            >
+              {lang.toUpperCase()}
+            </button>
             <button onClick={() => setShowDownloadModal(true)} className="btn-accent">
-              ⬇ Ajan İndir
+              ⬇ {trLabel("Ajan İndir", lang)}
             </button>
             <a
               href={`${API_BASE}/api/reports/devices.csv?${authTokenParam}${companyFilter ? `&customerToken=${encodeURIComponent(companyFilter)}` : ""}`}
@@ -319,12 +346,18 @@ export default function ControlPanelPage() {
                 </span>
               )}
             </button>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div
+              onClick={() => setShow2FAModal(true)}
+              title="Profil & 2FA Güvenlik Ayarları"
+              style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", padding: "3px 6px", borderRadius: 8 }}
+            >
               <div style={{ width: 30, height: 30, borderRadius: "50%", background: isSuperAdmin ? "#ea580c" : "#2563eb", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 700 }}>
                 {isSuperAdmin ? "SA" : "FY"}
               </div>
               <div style={{ fontSize: 12, lineHeight: 1.2 }}>
-                <div style={{ color: "#fafafa", fontWeight: 600 }}>{user.fullName}</div>
+                <div style={{ color: "#fafafa", fontWeight: 600 }}>
+                  {user.fullName} {user.twoFactorEnabled ? "🔐" : ""}
+                </div>
                 <div style={{ color: "#71717a", fontSize: 10.5 }}>{isSuperAdmin ? "Süper Admin" : "Firma Yöneticisi"}</div>
               </div>
             </div>
@@ -332,6 +365,16 @@ export default function ControlPanelPage() {
         </header>
 
         <main style={{ padding: "18px 24px 40px", flex: 1 }}>
+          {planStatus?.overLimit && (
+            <div style={{ background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.4)", borderRadius: 10, padding: "10px 16px", marginBottom: 14, display: "flex", alignItems: "center", justifyContent: "space-between", color: "#fca5a5", fontSize: 13 }}>
+              <span>
+                ⚠ Lisans limiti aşıldı: <strong>{planStatus.usedSeats} / {planStatus.maxSeats}</strong> cihaz ({planStatus.planTier}).
+              </span>
+              <button onClick={() => setActiveView("purchase")} className="btn-accent" style={{ padding: "5px 10px", fontSize: 12 }}>
+                Koltuk Ekle
+              </button>
+            </div>
+          )}
           {showBanner && (
             <div style={{ background: "linear-gradient(90deg, #d97706, #ea580c)", borderRadius: 10, padding: "11px 16px", marginBottom: 18, display: "flex", alignItems: "center", justifyContent: "space-between", color: "#fff", fontSize: 13 }}>
               <span>
@@ -802,6 +845,23 @@ export default function ControlPanelPage() {
           defaultCustomerToken={user.customerToken ?? undefined}
           orgs={orgs}
           onClose={() => setShowDownloadModal(false)}
+        />
+      )}
+
+      {show2FAModal && (
+        <Security2FAModal
+          apiBase={API_BASE}
+          user={user}
+          onUserUpdated={setUser}
+          onClose={() => setShow2FAModal(false)}
+        />
+      )}
+
+      {showFeedbackModal && (
+        <FeedbackModal
+          apiBase={API_BASE}
+          isSuperAdmin={isSuperAdmin}
+          onClose={() => setShowFeedbackModal(false)}
         />
       )}
     </div>

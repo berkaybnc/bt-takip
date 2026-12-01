@@ -13,6 +13,8 @@ export function LoginView({
 }) {
   const [email, setEmail] = useState("admin@bttakip.local");
   const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -24,13 +26,18 @@ export function LoginView({
       const res = await fetch(`${apiBase}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password, totpCode: requiresTwoFactor ? totpCode : undefined })
       });
       if (!res.ok) {
-        setError("E-posta veya şifre hatalı.");
+        const errBody = await res.json().catch(() => null);
+        setError(errBody?.error || "E-posta veya şifre hatalı.");
         return;
       }
       const data = await res.json();
+      if (data.requiresTwoFactor) {
+        setRequiresTwoFactor(true);
+        return;
+      }
       setStoredToken(data.token);
       onLoginSuccess(data.user);
     } catch {
@@ -82,6 +89,26 @@ export function LoginView({
             required
           />
         </div>
+
+        {requiresTwoFactor && (
+          <div style={{ marginBottom: 16 }}>
+            <label style={{ display: "block", fontSize: 12, color: "#93c5fd", marginBottom: 6 }}>
+              🔐 2FA Doğrulama Kodu (Authenticator)
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ""))}
+              placeholder="123456"
+              className="input-dark"
+              style={{ width: "100%", letterSpacing: 4, fontSize: 16, textAlign: "center" }}
+              autoFocus
+              required
+            />
+          </div>
+        )}
 
         {error && (
           <div style={{ background: "#450a0a", border: "1px solid #ef4444", color: "#fca5a5", fontSize: 12, borderRadius: 8, padding: "8px 10px", marginBottom: 14 }}>
