@@ -298,6 +298,14 @@ public sealed class OperationsStoreService
         return rec;
     }
 
+    public bool UpdateDeploymentStatus(string id, string status)
+    {
+        if (!_deployments.TryGetValue(id, out var existing)) return false;
+        existing.Status = status;
+        PersistentStoreHelper.Save(DeploymentsFile, _deployments.Values.ToList());
+        return true;
+    }
+
     public IReadOnlyList<MaintenanceWindowRecord> GetMaintWindows(string? scope) =>
         _maint.Values.Where(x => string.IsNullOrWhiteSpace(scope) || x.ScopeKey == scope).OrderByDescending(x => x.CreatedAtUtc).ToList();
 

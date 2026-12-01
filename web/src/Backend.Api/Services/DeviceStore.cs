@@ -324,6 +324,11 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         return true;
     }
 
+    public string? GetOnlineConnectionId(string deviceId) =>
+        _devices.TryGetValue(deviceId, out var rec) && rec.IsOnline && !string.IsNullOrWhiteSpace(rec.ConnectionId)
+            ? rec.ConnectionId
+            : null;
+
     public DeviceRecord? UpdateTelemetry(string connectionId, TelemetrySnapshotDto telemetry)
     {
         _connectionToDevice[connectionId] = telemetry.DeviceId;

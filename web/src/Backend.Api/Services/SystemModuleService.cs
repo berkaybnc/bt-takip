@@ -191,6 +191,15 @@ public sealed class SystemModuleService
         return list.OrderByDescending(o => o.CreatedAtUtc).ToList();
     }
 
+    public void RecordUpdateOperationResult(string operationId, bool success, string details)
+    {
+        if (!_updateOps.TryGetValue(operationId, out var op)) return;
+        op.Status = success ? "Tamamlandı" : "Başarısız";
+        if (!string.IsNullOrWhiteSpace(details))
+            op.TargetSummary = $"{op.TargetSummary} — {details}";
+        PersistentStoreHelper.Save(UpdateOpsFile, _updateOps.Values.ToList());
+    }
+
     // --- Tool Downloads ---
     public int GetToolDownloads(string toolId) => _toolDownloads.TryGetValue(toolId, out var c) ? c : 0;
 

@@ -9,6 +9,8 @@ public sealed class AgentHub(
     DeviceStore store,
     RemoteSessionManager sessions,
     GeoLocationService geo,
+    SystemModuleService sysMod,
+    OperationsStoreService ops,
     ILogger<AgentHub> logger) : Hub<IAgentClient>, IAgentHubServer
 {
     private void TriggerLocationResolve(string deviceId)
@@ -157,6 +159,29 @@ public sealed class AgentHub(
         {
             await Clients.Client(targetConnection).ReceiveRemoteSignal(signal);
         }
+    }
+
+    public Task ReportUpdateOperationResult(string operationId, string deviceId, bool success, string details)
+    {
+        sysMod.RecordUpdateOperationResult(operationId, success, details);
+        logger.LogInformation("Update operation {OpId} on {DeviceId}: Success={Success} Details={Details}",
+            operationId, deviceId, success, details);
+        return Task.CompletedTask;
+    }
+
+    public Task ReportDeploymentResult(string deploymentId, string deviceId, bool success, int exitCode, string output)
+    {
+        ops.UpdateDeploymentStatus(deploymentId, success ? "Tamamlandı" : $"Başarısız (Kod {exitCode})");
+        logger.LogInformation("Deployment {DeploymentId} on {DeviceId}: Success={Success} Exit={ExitCode}",
+            deploymentId, deviceId, success, exitCode);
+        return Task.CompletedTask;
+    }
+
+    public Task ReportSpeedTestResult(string deviceId, double downloadMbps, double uploadMbps, double pingMs)
+    {
+        logger.LogInformation("SpeedTest from {DeviceId}: Down={Down:F1} Mbps, Up={Up:F1} Mbps, Ping={Ping:F0} ms",
+            deviceId, downloadMbps, uploadMbps, pingMs);
+        return Task.CompletedTask;
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)

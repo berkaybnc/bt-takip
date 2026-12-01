@@ -15,6 +15,7 @@ public interface IAgentClient
     Task ReceiveRemoteSignal(RemoteSignalMessageDto signal);
     Task DeploySoftwarePackage(SoftwareDeploymentCommandDto command);
     Task RunSpeedTest();
+    Task RunWindowsUpdateOperation(string operationId, string operationType);
 }
 
 public interface IAgentHubServer
@@ -31,4 +32,7 @@ public interface IAgentHubServer
     Task SendFileTransferAck(FileTransferAckDto ack);
     Task EndRemoteSession(string sessionId, string reason);
     Task SendRemoteSignal(RemoteSignalMessageDto signal);
+    Task ReportUpdateOperationResult(string operationId, string deviceId, bool success, string details);
+    Task ReportDeploymentResult(string deploymentId, string deviceId, bool success, int exitCode, string output);
+    Task ReportSpeedTestResult(string deviceId, double downloadMbps, double uploadMbps, double pingMs);
 }

@@ -75,10 +75,36 @@ public sealed class Worker(
                 req.SessionId, req.RequesterName, req.Mode);
         });
 
-        _connection.On<SoftwareDeploymentCommandDto>("DeploySoftwarePackage", cmd =>
+        _connection.On<SoftwareDeploymentCommandDto>("DeploySoftwarePackage", async cmd =>
         {
             logger.LogInformation("Software deployment received: {PackageName} ({DeploymentId}) Command={Command}",
                 cmd.PackageName, cmd.DeploymentId, cmd.InstallCommand);
+            var (ok, exitCode, output) = await ExecuteSoftwareDeploymentAsync(cmd, stoppingToken);
+            if (_connection.State == HubConnectionState.Connected)
+            {
+                await _connection.InvokeAsync("ReportDeploymentResult", cmd.DeploymentId, collector.DeviceId, ok, exitCode, output, stoppingToken);
+            }
+        });
+
+        _connection.On<string, string>("RunWindowsUpdateOperation", async (opId, opType) =>
+        {
+            logger.LogInformation("Windows Update operation received: {OpId} Type={OpType}", opId, opType);
+            var (ok, details) = await ExecuteWindowsUpdateOperationAsync(opType, stoppingToken);
+            if (_connection.State == HubConnectionState.Connected)
+            {
+                var adv = monitoringCollector.CollectSnapshot();
+                await _connection.InvokeAsync("SendAdvancedMonitoring", adv, stoppingToken);
+                await _connection.InvokeAsync("ReportUpdateOperationResult", opId, collector.DeviceId, ok, details, stoppingToken);
+            }
+        });
+
+        _connection.On("RunSpeedTest", async () =>
+        {
+            var (down, up, ping) = await ExecuteSpeedTestAsync(serverUrl, stoppingToken);
+            if (_connection.State == HubConnectionState.Connected)
+            {
+                await _connection.InvokeAsync("ReportSpeedTestResult", collector.DeviceId, down, up, ping, stoppingToken);
+            }
         });
 
         while (!stoppingToken.IsCancellationRequested)
@@ -119,5 +145,132 @@ public sealed class Worker(
             await _connection.DisposeAsync();
 
         await base.StopAsync(cancellationToken);
+    }
+
+    private static async Task<(bool Ok, int ExitCode, string Output)> ExecuteSoftwareDeploymentAsync(SoftwareDeploymentCommandDto cmd, CancellationToken ct)
+    {
+        try
+        {
+            var command = (cmd.InstallCommand ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(command)) return (false, -1, "Kurulum komutu boş.");
+
+            if (command.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || command.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                var tempDir = Path.Combine(Path.GetTempPath(), "bttakip-pkg");
+                Directory.CreateDirectory(tempDir);
+                var uri = new Uri(command);
+                var fileName = Path.GetFileName(uri.LocalPath);
+                if (string.IsNullOrWhiteSpace(fileName)) fileName = $"{cmd.DeploymentId}.exe";
+                var localPath = Path.Combine(tempDir, fileName);
+
+                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+                await using (var fs = File.Create(localPath))
+                await using (var stream = await http.GetStreamAsync(uri, ct))
+                    await stream.CopyToAsync(fs, ct);
+
+                if (localPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
+                    return await RunProcessAsync("msiexec", $"/i \"{localPath}\" /qn /norestart", ct);
+                if (localPath.EndsWith(".deb", StringComparison.OrdinalIgnoreCase))
+                    return await RunProcessAsync("dpkg", $"-i \"{localPath}\"", ct);
+                if (localPath.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase))
+                    return await RunProcessAsync("installer", $"-pkg \"{localPath}\" -target /", ct);
+
+                return await RunProcessAsync(localPath, "/S /silent /quiet", ct);
+            }
+
+            return System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)
+                ? await RunProcessAsync("cmd.exe", $"/c {command}", ct)
+                : await RunProcessAsync("/bin/sh", $"-c \"{command.Replace("\"", "\\\"")}\"", ct);
+        }
+        catch (Exception ex)
+        {
+            return (false, -1, ex.Message);
+        }
+    }
+
+    private static async Task<(bool Ok, string Details)> ExecuteWindowsUpdateOperationAsync(string opType, CancellationToken ct)
+    {
+        if (!System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
+            return (false, "Yalnızca Windows makinelerde desteklenir.");
+
+        try
+        {
+            if (opType.Equals("Kontrol", StringComparison.OrdinalIgnoreCase))
+                return (true, "Güncelleme taraması tamamlandı.");
+
+            if (opType.Equals("Yeniden Başlatma", StringComparison.OrdinalIgnoreCase))
+            {
+                var (ok, _, msg) = await RunProcessAsync("shutdown", "/r /t 60 /c \"BT Takip sistem guncellemesi\"", ct);
+                return (ok, ok ? "60 saniye içinde yeniden başlatma zamanlandı." : msg);
+            }
+
+            if (opType.Equals("Yeniden Başlatma İptal", StringComparison.OrdinalIgnoreCase))
+            {
+                var (ok, _, msg) = await RunProcessAsync("shutdown", "/a", ct);
+                return (ok, ok ? "Yeniden başlatma iptal edildi." : msg);
+            }
+
+            const string psScript = "$s=New-Object -ComObject Microsoft.Update.Session;$u=$s.CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0').Updates;if($u.Count -eq 0){'Guncel';exit 0};$d=$s.CreateUpdateDownloader();$d.Updates=$u;$d.Download()|Out-Null;$i=$s.CreateUpdateInstaller();$i.Updates=$u;$r=$i.Install();\"Kurulan:$($u.Count) Sonuc:$($r.ResultCode)\"";
+            var (installed, _, output) = await RunProcessAsync("powershell", $"-NoProfile -NonInteractive -Command \"{psScript}\"", ct);
+            return (installed, string.IsNullOrWhiteSpace(output) ? "Kurulum tamamlandı." : output.Trim());
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    private static async Task<(double DownMbps, double UpMbps, double PingMs)> ExecuteSpeedTestAsync(string serverUrl, CancellationToken ct)
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            var baseUrl = serverUrl.TrimEnd('/');
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            await http.GetAsync($"{baseUrl}/api/speedtest/ping", ct);
+            sw.Stop();
+            var pingMs = sw.Elapsed.TotalMilliseconds;
+
+            sw.Restart();
+            var downBytes = await http.GetByteArrayAsync($"{baseUrl}/api/speedtest/download?mb=4", ct);
+            sw.Stop();
+            var downMbps = (downBytes.Length * 8.0) / (Math.Max(0.05, sw.Elapsed.TotalSeconds) * 1_000_000.0);
+
+            var upPayload = new byte[2 * 1024 * 1024];
+            Random.Shared.NextBytes(upPayload);
+            sw.Restart();
+            await http.PostAsync($"{baseUrl}/api/speedtest/upload", new ByteArrayContent(upPayload), ct);
+            sw.Stop();
+            var upMbps = (upPayload.Length * 8.0) / (Math.Max(0.05, sw.Elapsed.TotalSeconds) * 1_000_000.0);
+
+            return (Math.Round(downMbps, 2), Math.Round(upMbps, 2), Math.Round(pingMs, 1));
+        }
+        catch
+        {
+            return (0, 0, 0);
+        }
+    }
+
+    private static async Task<(bool Ok, int ExitCode, string Output)> RunProcessAsync(string fileName, string args, CancellationToken ct)
+    {
+        using var proc = new System.Diagnostics.Process
+        {
+            StartInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = args,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+        };
+        proc.Start();
+        var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
+        var stderr = await proc.StandardError.ReadToEndAsync(ct);
+        await proc.WaitForExitAsync(ct);
+        var combined = string.IsNullOrWhiteSpace(stderr) ? stdout : $"{stdout}\n{stderr}";
+        return (proc.ExitCode == 0, proc.ExitCode, combined.Length > 500 ? combined[..500] : combined);
     }
 }

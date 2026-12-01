@@ -1303,7 +1303,7 @@ app.MapGet("/api/windows-update/operations", (HttpContext ctx, string? customerT
     return user is null ? Results.Unauthorized() : Results.Ok(sysMod.ListUpdateOperations(scope));
 });
 
-app.MapPost("/api/windows-update/operations", (HttpContext ctx, string? customerToken, UpdateOperationRecord req, AuthService auth, DeviceStore store, SystemModuleService sysMod) =>
+app.MapPost("/api/windows-update/operations", (HttpContext ctx, string? customerToken, UpdateOperationRecord req, AuthService auth, DeviceStore store, SystemModuleService sysMod, IHubContext<AgentHub, IAgentClient> hub) =>
 {
     var (user, scope) = ResolveScope(ctx, auth, customerToken);
     if (user is null) return Results.Unauthorized();
@@ -1313,7 +1313,8 @@ app.MapPost("/api/windows-update/operations", (HttpContext ctx, string? customer
         ? devices.Where(d => req.DeviceIds.Contains(d.DeviceId)).ToList()
         : devices.Where(d => (d.OsName ?? "").Contains("Windows", StringComparison.OrdinalIgnoreCase)).ToList();
 
-    var onlineCount = targets.Count(d => d.IsOnline);
+    var onlineTargets = targets.Where(d => d.IsOnline).ToList();
+    var onlineCount = onlineTargets.Count;
     var offlineCount = targets.Count - onlineCount;
     var op = sysMod.CreateUpdateOperation(scope, new UpdateOperationRecord
     {
@@ -1328,6 +1329,26 @@ app.MapPost("/api/windows-update/operations", (HttpContext ctx, string? customer
         Status = onlineCount > 0 ? "Başlatıldı" : "Devam Ediyor",
         TriggeredBy = user.Email
     });
+
+    // Dispatch live SignalR command to online agents honoring concurrency
+    if (onlineTargets.Count > 0)
+    {
+        var sem = new SemaphoreSlim(op.Concurrency);
+        _ = Task.WhenAll(onlineTargets.Select(async d =>
+        {
+            await sem.WaitAsync();
+            try
+            {
+                var connId = store.GetOnlineConnectionId(d.DeviceId);
+                if (!string.IsNullOrWhiteSpace(connId))
+                    await hub.Clients.Client(connId).RunWindowsUpdateOperation(op.Id, op.OperationType);
+            }
+            finally
+            {
+                sem.Release();
+            }
+        }));
+    }
 
     sysMod.LogAudit(new AuditLogRecord
     {
@@ -1603,6 +1624,27 @@ app.MapPost("/api/resellers/{resellerOrgId}/allocate-seats", (string resellerOrg
     return tenants.TransferSeats(resellerOrgId, req.TargetCustomerOrgId, req.Seats)
         ? Results.Ok(new { transferred = true })
         : Results.BadRequest(new { error = "Yetersiz bayi koltuk bakiyesi veya geçersiz müşteri." });
+});
+
+// --- SpeedTest Endpoints (Phase 3.3) ---
+app.MapGet("/api/speedtest/ping", () => Results.Ok(new { pong = true, utc = DateTime.UtcNow }));
+
+app.MapGet("/api/speedtest/download", (int? mb) =>
+{
+    var sizeMb = Math.Clamp(mb ?? 4, 1, 16);
+    var payload = new byte[sizeMb * 1024 * 1024];
+    Random.Shared.NextBytes(payload);
+    return Results.File(payload, "application/octet-stream", "speedtest.bin");
+});
+
+app.MapPost("/api/speedtest/upload", async (HttpContext ctx) =>
+{
+    long total = 0;
+    var buffer = new byte[64 * 1024];
+    int read;
+    while ((read = await ctx.Request.Body.ReadAsync(buffer)) > 0)
+        total += read;
+    return Results.Ok(new { receivedBytes = total, utc = DateTime.UtcNow });
 });
 
 // --- Plans & Downloads ---

@@ -70,6 +70,7 @@ public sealed class AdvancedMonitoringCollector(SystemInventoryCollector baseCol
     private static ThermalSensorDto CollectThermalSensors()
     {
         double? cpuTemp = null;
+        double? gpuTemp = null;
 
         try
         {
@@ -90,6 +91,14 @@ public sealed class AdvancedMonitoringCollector(SystemInventoryCollector baseCol
                     cpuTemp = Math.Round((tenthsKelvin / 10.0) - 273.15, 1);
                 }
             }
+
+            // Real GPU temperature via nvidia-smi when available
+            var gpuRaw = RunCommand("nvidia-smi", "--query-gpu=temperature.gpu --format=csv,noheader,nounits");
+            var firstLine = gpuRaw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            if (double.TryParse(firstLine, out var g) && g > 0 && g < 130)
+            {
+                gpuTemp = Math.Round(g, 1);
+            }
         }
         catch
         {
@@ -98,7 +107,8 @@ public sealed class AdvancedMonitoringCollector(SystemInventoryCollector baseCol
 
         return new ThermalSensorDto
         {
-            CpuTempCelsius = cpuTemp
+            CpuTempCelsius = cpuTemp,
+            GpuTempCelsius = gpuTemp
         };
     }
 
@@ -107,6 +117,30 @@ public sealed class AdvancedMonitoringCollector(SystemInventoryCollector baseCol
         var disks = new List<SmartDiskHealthDto>();
         try
         {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var raw = RunCommand("powershell",
+                    "-NoProfile -Command \"Get-PhysicalDisk -ErrorAction SilentlyContinue | ForEach-Object { $r = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; Write-Output ($_.FriendlyName + '|' + $_.HealthStatus + '|' + ($r.PowerOnHours) + '|' + ($r.Wear) + '|' + ($r.ReadErrorsTotal)) }\"");
+                foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var p = line.Split('|');
+                    if (p.Length < 5) continue;
+                    int.TryParse(p[2], out var hrs);
+                    int.TryParse(p[3], out var wear);
+                    int.TryParse(p[4], out var bad);
+                    disks.Add(new SmartDiskHealthDto
+                    {
+                        DriveName = p[0],
+                        Model = p[0],
+                        Status = string.Equals(p[1], "Healthy", StringComparison.OrdinalIgnoreCase) ? "PASS" : (string.IsNullOrWhiteSpace(p[1]) ? "PASS" : p[1]),
+                        PowerOnDays = hrs > 0 ? hrs / 24 : 0,
+                        HealthPercent = wear > 0 ? Math.Clamp(100 - wear, 0, 100) : 100,
+                        BadSectors = bad
+                    });
+                }
+                if (disks.Count > 0) return disks;
+            }
+
             foreach (var drive in DriveInfo.GetDrives())
             {
                 try
