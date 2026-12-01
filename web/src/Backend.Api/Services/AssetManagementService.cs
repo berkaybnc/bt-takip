@@ -7,21 +7,33 @@ namespace Backend.Api.Services;
 
 public sealed class AssetManagementService
 {
+    private const string AssetsFile = "assets.json";
+    private const string WarrantiesFile = "warranties.json";
+    private const string LicensesFile = "licenses.json";
+
     private readonly ConcurrentDictionary<string, ManualAssetDto> _assets = new();
     private readonly ConcurrentDictionary<string, WarrantyRecordDto> _warranties = new();
     private readonly ConcurrentDictionary<string, SoftwareLicenseDto> _licenses = new();
     private readonly ConcurrentDictionary<string, SoftwarePackageDto> _packages = new();
     private readonly ConcurrentDictionary<string, SmartGroupDto> _smartGroups = new();
 
+    public AssetManagementService()
+    {
+        foreach (var a in PersistentStoreHelper.Load<List<ManualAssetDto>>(AssetsFile) ?? []) _assets[a.Id] = a;
+        foreach (var w in PersistentStoreHelper.Load<List<WarrantyRecordDto>>(WarrantiesFile) ?? []) _warranties[w.Id] = w;
+        foreach (var l in PersistentStoreHelper.Load<List<SoftwareLicenseDto>>(LicensesFile) ?? []) _licenses[l.Id] = l;
+    }
+
     // --- Manual Assets + 30-day Recycle Bin ---
     public ManualAssetDto AddAsset(ManualAssetDto asset)
     {
         var tag = string.IsNullOrWhiteSpace(asset.AssetTag)
-            ? $"AST-{DateTime.UtcNow:yyyy}-{asset.Id[..4]}"
+            ? $"MED-{DateTime.UtcNow:yyyy}-{asset.Id[..4]}"
             : asset.AssetTag;
 
         var created = asset with { AssetTag = tag, IsDeleted = false, DeletedAtUtc = null };
         _assets[created.Id] = created;
+        PersistentStoreHelper.Save(AssetsFile, _assets.Values.ToList());
         return created;
     }
 
@@ -35,6 +47,7 @@ public sealed class AssetManagementService
     {
         if (!_assets.TryGetValue(id, out var existing)) return false;
         _assets[id] = existing with { IsDeleted = true, DeletedAtUtc = DateTime.UtcNow };
+        PersistentStoreHelper.Save(AssetsFile, _assets.Values.ToList());
         return true;
     }
 
@@ -45,6 +58,7 @@ public sealed class AssetManagementService
             return false;
 
         _assets[id] = existing with { IsDeleted = false, DeletedAtUtc = null };
+        PersistentStoreHelper.Save(AssetsFile, _assets.Values.ToList());
         return true;
     }
 
@@ -87,7 +101,15 @@ public sealed class AssetManagementService
     public WarrantyRecordDto AddWarranty(WarrantyRecordDto w)
     {
         _warranties[w.Id] = w;
+        PersistentStoreHelper.Save(WarrantiesFile, _warranties.Values.ToList());
         return w;
+    }
+
+    public bool DeleteWarranty(string id)
+    {
+        if (!_warranties.TryRemove(id, out _)) return false;
+        PersistentStoreHelper.Save(WarrantiesFile, _warranties.Values.ToList());
+        return true;
     }
 
     public IReadOnlyList<WarrantyRecordDto> GetWarranties() =>
@@ -100,7 +122,15 @@ public sealed class AssetManagementService
     public SoftwareLicenseDto AddLicense(SoftwareLicenseDto license)
     {
         _licenses[license.Id] = license;
+        PersistentStoreHelper.Save(LicensesFile, _licenses.Values.ToList());
         return license;
+    }
+
+    public bool DeleteLicense(string id)
+    {
+        if (!_licenses.TryRemove(id, out _)) return false;
+        PersistentStoreHelper.Save(LicensesFile, _licenses.Values.ToList());
+        return true;
     }
 
     public IReadOnlyList<SoftwareLicenseDto> GetLicenses() =>

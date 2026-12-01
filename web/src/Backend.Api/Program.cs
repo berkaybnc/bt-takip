@@ -762,6 +762,12 @@ app.MapPost("/api/warranties", (WarrantyRecordDto w, HttpContext ctx, AuthServic
     return user is null ? Results.Unauthorized() : Results.Ok(assets.AddWarranty(w));
 });
 
+app.MapDelete("/api/warranties/{id}", (string id, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (assets.DeleteWarranty(id) ? Results.NoContent() : Results.NotFound());
+});
+
 app.MapGet("/api/licenses", (HttpContext ctx, AuthService auth, AssetManagementService assets) =>
 {
     var (user, _) = ResolveScope(ctx, auth);
@@ -774,6 +780,12 @@ app.MapPost("/api/licenses", (SoftwareLicenseDto lic, HttpContext ctx, AuthServi
     return user is null ? Results.Unauthorized() : Results.Ok(assets.AddLicense(lic));
 });
 
+app.MapDelete("/api/licenses/{id}", (string id, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (assets.DeleteLicense(id) ? Results.NoContent() : Results.NotFound());
+});
+
 app.MapGet("/api/vault", (HttpContext ctx, AuthService auth, CredentialVaultService vault) =>
 {
     var (user, _) = ResolveScope(ctx, auth);
@@ -784,6 +796,12 @@ app.MapPost("/api/vault", (CreateCredentialRequestDto req, HttpContext ctx, Auth
 {
     var (user, _) = ResolveScope(ctx, auth);
     return user is null ? Results.Unauthorized() : Results.Ok(vault.AddCredential(req));
+});
+
+app.MapDelete("/api/vault/{id}", (string id, HttpContext ctx, AuthService auth, CredentialVaultService vault) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (vault.DeleteCredential(id) ? Results.NoContent() : Results.NotFound());
 });
 
 app.MapPost("/api/vault/{id}/reveal", (string id, HttpContext ctx, AuthService auth, CredentialVaultService vault) =>

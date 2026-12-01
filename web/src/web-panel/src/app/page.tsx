@@ -17,14 +17,13 @@ import { SecurityModuleView } from "../components/SecurityModuleView";
 import { NetworkModuleView } from "../components/NetworkModuleView";
 import { SoftwareDeploymentView } from "../components/SoftwareDeploymentView";
 import { NotificationsView } from "../components/NotificationsView";
+import { AssetsModuleView } from "../components/AssetsModuleView";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
 import { LoginView } from "../components/LoginView";
 import { authFetch, getStoredToken, setStoredToken } from "../lib/authFetch";
 import {
   AgentsListView,
-  InventoryView,
-  OrganizationsAndLicensesView,
-  VaultView
+  OrganizationsAndLicensesView
 } from "../components/ManagementViews";
 import {
   AlertEvent,
@@ -620,9 +619,20 @@ export default function ControlPanelPage() {
             />
           )}
 
-          {activeView === "inventory" && <InventoryView apiBase={API_BASE} assets={assets} isTrash={false} onReload={loadAll} />}
-          {activeView === "trash" && <InventoryView apiBase={API_BASE} assets={deletedAssets} isTrash={true} onReload={loadAll} />}
-          {activeView === "vault" && <VaultView apiBase={API_BASE} items={vaultItems} onReload={loadAll} />}
+          {(activeView === "inventory" || activeView === "trash" || activeView === "licenses" || activeView === "warranties" || activeView === "vault") && (
+            <AssetsModuleView
+              apiBase={API_BASE}
+              mode={activeView}
+              devices={devices}
+              assets={assets}
+              deletedAssets={deletedAssets}
+              licenses={licenses}
+              warranties={warranties}
+              vaultItems={vaultItems}
+              onSelectAgent={openAgentDetail}
+              onReload={loadAll}
+            />
+          )}
 
           {activeView === "users" && (
             <UsersManagementView
@@ -634,7 +644,7 @@ export default function ControlPanelPage() {
             />
           )}
 
-          {(activeView === "departments" || activeView === "role-management" || activeView === "licenses" || activeView === "warranties" || activeView === "reports" || activeView === "my-license" || activeView === "purchase") && (
+          {(activeView === "departments" || activeView === "role-management" || activeView === "reports" || activeView === "my-license" || activeView === "purchase") && (
             <OrganizationsAndLicensesView apiBase={API_BASE} isSuperAdmin={isSuperAdmin} orgs={orgs} warranties={warranties} licenses={licenses} onReload={loadAll} />
           )}
 

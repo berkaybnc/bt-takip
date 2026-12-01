@@ -22,6 +22,7 @@ public sealed class CredentialVaultService
         public int AccessCount { get; set; }
     }
 
+    private const string VaultFile = "vault.json";
     private readonly byte[] _masterKey;
     private readonly ConcurrentDictionary<string, VaultRecord> _records = new();
     private readonly ConcurrentQueue<string> _auditLog = new();
@@ -35,7 +36,12 @@ public sealed class CredentialVaultService
         }
         else
         {
-            _masterKey = RandomNumberGenerator.GetBytes(32); // 256-bit key
+            _masterKey = SHA256.HashData(Encoding.UTF8.GetBytes("BT-Takip-Vault-Default-Key-2026!"));
+        }
+
+        foreach (var rec in PersistentStoreHelper.Load<List<VaultRecord>>(VaultFile) ?? [])
+        {
+            _records[rec.Id] = rec;
         }
     }
 
@@ -66,6 +72,7 @@ public sealed class CredentialVaultService
         };
 
         _records[id] = record;
+        PersistentStoreHelper.Save(VaultFile, _records.Values.ToList());
         LogAudit($"CREATED credential #{id} ({req.Title} - {req.Protocol}://{req.TargetHost})");
         return ToSummary(record);
     }
@@ -91,7 +98,11 @@ public sealed class CredentialVaultService
     public bool DeleteCredential(string id)
     {
         var removed = _records.TryRemove(id, out _);
-        if (removed) LogAudit($"DELETED credential #{id}");
+        if (removed)
+        {
+            PersistentStoreHelper.Save(VaultFile, _records.Values.ToList());
+            LogAudit($"DELETED credential #{id}");
+        }
         return removed;
     }
 
