@@ -1720,6 +1720,12 @@ if (Directory.Exists(builtReleasesDir))
         ("osx-x64", "ITPlatform-Agent-osx-x64.zip"),
         ("linux-x64", "ITPlatform-Agent-linux-x64.zip")
     };
+    static string ComputeFileSha256(string path)
+    {
+        using var fs = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
+    }
+
     var existingMeta = LoadReleaseMeta();
     foreach (var (pid, fname) in autoPlatforms)
     {
@@ -1737,6 +1743,10 @@ if (Directory.Exists(builtReleasesDir))
             else if (Version.TryParse(builtVersion, out var bv) && Version.TryParse(curMeta.Version, out var cv) && bv > cv)
             {
                 needsCopy = true;
+            }
+            else if (!string.Equals(ComputeFileSha256(srcPath), ComputeFileSha256(dstPath), StringComparison.OrdinalIgnoreCase))
+            {
+                needsCopy = true; // Any binary/script change inside the rebuilt ZIP -> always publish latest!
             }
         }
 
