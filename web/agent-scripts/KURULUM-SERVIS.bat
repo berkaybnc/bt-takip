@@ -62,8 +62,14 @@ if %errorLevel% neq 0 (
     pause
     exit /b 1
 )
-timeout /t 2 /nobreak >nul
+timeout /t 4 /nobreak >nul
 sc query "%SERVICE_NAME%" | findstr /I "STATE"
+if exist "%INSTALL_DIR%\agent.log" (
+    echo.
+    echo --- Ajan Baglanti Gunlugu (%INSTALL_DIR%\agent.log) ---
+    powershell -NoProfile -Command "Get-Content -Path '%INSTALL_DIR%\agent.log' -Tail 8"
+    echo ---------------------------------------------------------
+)
 
 echo.
 echo ================================================================

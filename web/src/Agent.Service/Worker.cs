@@ -12,6 +12,19 @@ public sealed class Worker(
 {
     private HubConnection? _connection;
     private readonly RansomwareWatchService _ransomwareWatcher = new();
+    private volatile bool _registered;
+    private static readonly string LogFilePath = Path.Combine(AppContext.BaseDirectory, "agent.log");
+
+    private void WriteAgentLog(string message)
+    {
+        try
+        {
+            if (File.Exists(LogFilePath) && new FileInfo(LogFilePath).Length > 1024 * 1024)
+                File.WriteAllText(LogFilePath, string.Empty);
+            File.AppendAllText(LogFilePath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+        }
+        catch { }
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -19,6 +32,8 @@ public sealed class Worker(
         var customerToken = configuration["Agent:CustomerToken"] ?? "";
         var telemetrySeconds = configuration.GetValue("Agent:TelemetryIntervalSeconds", 10);
         var tickCount = 0;
+
+        WriteAgentLog($"Agent v{AgentAutoUpdater.CurrentVersion} starting. BaseDir={AppContext.BaseDirectory}");
 
         // Auto-load agent-config.json placed next to the executable or working directory
         try
@@ -40,11 +55,17 @@ public sealed class Worker(
                         customerToken = prop.Value.GetString()!.Trim();
                 }
                 logger.LogInformation("Loaded external agent-config.json from {Path}: Server={ServerUrl}", cfgPath, serverUrl);
+                WriteAgentLog($"Loaded config from {cfgPath}: Server={serverUrl}, Token={(string.IsNullOrWhiteSpace(customerToken) ? "(EMPTY)" : customerToken[..Math.Min(8, customerToken.Length)] + "...")}");
+            }
+            else
+            {
+                WriteAgentLog("WARNING: agent-config.json not found next to Agent.Service.exe!");
             }
         }
         catch (Exception ex)
         {
             logger.LogWarning("Could not parse agent-config.json: {Message}", ex.Message);
+            WriteAgentLog($"Config parse error: {ex.Message}");
         }
 
         if (serverUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase) ||
@@ -56,11 +77,26 @@ public sealed class Worker(
 
         logger.LogInformation("IT Platform Agent starting. DeviceId={DeviceId}, RemoteId={RemoteId}, Server={ServerUrl}",
             collector.DeviceId, collector.RemoteId, serverUrl);
+        WriteAgentLog($"DeviceId={collector.DeviceId}, RemoteId={collector.RemoteId}, Server={serverUrl}");
 
         _connection = new HubConnectionBuilder()
             .WithUrl($"{serverUrl.TrimEnd('/')}/hubs/agent")
             .WithAutomaticReconnect()
             .Build();
+        _connection.ServerTimeout = TimeSpan.FromMinutes(2);
+        _connection.KeepAliveInterval = TimeSpan.FromSeconds(15);
+        _connection.Closed += ex =>
+        {
+            _registered = false;
+            WriteAgentLog($"Connection closed: {ex?.Message ?? "normal"}");
+            return Task.CompletedTask;
+        };
+        _connection.Reconnected += _ =>
+        {
+            _registered = false;
+            WriteAgentLog("Connection reconnected; will re-register agent.");
+            return Task.CompletedTask;
+        };
 
         _connection.On("RequestInventoryRefresh", async () =>
         {
@@ -120,34 +156,46 @@ public sealed class Worker(
         {
             try
             {
-                if (_connection.State != HubConnectionState.Connected)
+                if (_connection.State == HubConnectionState.Disconnected)
                 {
+                    _registered = false;
                     await _connection.StartAsync(stoppingToken);
-                    var inventory = collector.CollectInventory(customerToken);
+                    WriteAgentLog($"SignalR connected to {serverUrl}/hubs/agent");
+                }
+
+                if (_connection.State == HubConnectionState.Connected && !_registered)
+                {
+                    var inventory = await Task.Run(() => collector.CollectInventory(customerToken), stoppingToken);
                     await _connection.InvokeAsync("RegisterAgent", inventory, stoppingToken);
+                    _registered = true;
                     logger.LogInformation("Connected & registered with {ServerUrl}", serverUrl);
+                    WriteAgentLog($"RegisterAgent OK: Hostname={inventory.Hostname}, Token={(string.IsNullOrWhiteSpace(inventory.CustomerToken) ? "(EMPTY)" : inventory.CustomerToken[..Math.Min(8, inventory.CustomerToken.Length)] + "...")}, Software={inventory.InstalledSoftware.Count}");
                 }
 
-                var telemetry = collector.CollectTelemetry();
-                await _connection.InvokeAsync("SendTelemetry", telemetry, stoppingToken);
-
-                if (tickCount % 6 == 0)
+                if (_connection.State == HubConnectionState.Connected)
                 {
-                    var adv = monitoringCollector.CollectSnapshot();
-                    await _connection.InvokeAsync("SendAdvancedMonitoring", adv, stoppingToken);
-                }
+                    var telemetry = collector.CollectTelemetry();
+                    await _connection.InvokeAsync("SendTelemetry", telemetry, stoppingToken);
 
-                // Auto-update check on tick 12 (~2 min after boot) and every 6 hours (2160 ticks)
-                if (tickCount == 12 || (tickCount > 0 && tickCount % 2160 == 0))
-                {
-                    _ = AgentAutoUpdater.CheckAndApplyUpdateAsync(serverUrl, logger, stoppingToken);
+                    if (tickCount % 6 == 0)
+                    {
+                        var adv = await Task.Run(() => monitoringCollector.CollectSnapshot(), stoppingToken);
+                        await _connection.InvokeAsync("SendAdvancedMonitoring", adv, stoppingToken);
+                    }
+
+                    // Auto-update check on tick 12 (~2 min after boot) and every 6 hours (2160 ticks)
+                    if (tickCount == 12 || (tickCount > 0 && tickCount % 2160 == 0))
+                    {
+                        _ = AgentAutoUpdater.CheckAndApplyUpdateAsync(serverUrl, logger, stoppingToken);
+                    }
+                    tickCount++;
                 }
-                tickCount++;
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogWarning("Backend connection/telemetry retry in {Seconds}s: {Message}",
                     telemetrySeconds, ex.Message);
+                WriteAgentLog($"ERROR (retry in {telemetrySeconds}s): {ex.GetType().Name}: {ex.Message}");
             }
 
             await Task.Delay(TimeSpan.FromSeconds(telemetrySeconds), stoppingToken);

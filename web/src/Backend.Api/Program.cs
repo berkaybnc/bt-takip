@@ -1906,7 +1906,7 @@ app.MapGet("/api/downloads/{platform}", async (string platform, string? token, H
             {
                 archive.GetEntry("agent-config.json")?.Delete();
                 var entry = archive.CreateEntry("agent-config.json");
-                await using var writer = new StreamWriter(entry.Open(), System.Text.Encoding.UTF8);
+                await using var writer = new StreamWriter(entry.Open(), new System.Text.UTF8Encoding(false));
                 await writer.WriteAsync(configJson);
             }
 
