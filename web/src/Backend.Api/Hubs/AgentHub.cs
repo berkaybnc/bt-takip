@@ -180,6 +180,14 @@ public sealed class AgentHub(
 
     public Task ReportSpeedTestResult(string deviceId, double downloadMbps, double uploadMbps, double pingMs)
     {
+        sysMod.RecordSpeedTest(new SpeedTestRecord
+        {
+            DeviceId = deviceId,
+            DownloadMbps = downloadMbps,
+            UploadMbps = uploadMbps,
+            PingMs = pingMs,
+            Source = "Agent"
+        });
         logger.LogInformation("SpeedTest from {DeviceId}: Down={Down:F1} Mbps, Up={Up:F1} Mbps, Ping={Ping:F0} ms",
             deviceId, downloadMbps, uploadMbps, pingMs);
         return Task.CompletedTask;

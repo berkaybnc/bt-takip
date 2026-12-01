@@ -59,6 +59,17 @@ public sealed class FeedbackRecord
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
+public sealed class SpeedTestRecord
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+    public string DeviceId { get; set; } = string.Empty;
+    public double DownloadMbps { get; set; }
+    public double UploadMbps { get; set; }
+    public double PingMs { get; set; }
+    public string Source { get; set; } = "Agent"; // Agent | Browser
+    public DateTime TestedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class UploadedFileMeta
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..12].ToLowerInvariant();
@@ -77,6 +88,7 @@ public sealed class SystemModuleService
     private const string ToolDownloadsFile = "tool-downloads.json";
     private const string FeedbackFile = "feedback.json";
     private const string UploadsMetaFile = "uploads-meta.json";
+    private const string SpeedTestsFile = "speedtests.json";
 
     private readonly ConcurrentQueue<AuditLogRecord> _auditLogs = new();
     private readonly ConcurrentDictionary<string, UserSessionRecord> _userSessions = new();
@@ -84,6 +96,7 @@ public sealed class SystemModuleService
     private readonly ConcurrentDictionary<string, int> _toolDownloads = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, FeedbackRecord> _feedbacks = new();
     private readonly ConcurrentDictionary<string, UploadedFileMeta> _uploads = new();
+    private readonly ConcurrentQueue<SpeedTestRecord> _speedTests = new();
     private readonly object _auditLock = new();
 
     public SystemModuleService()
@@ -100,6 +113,8 @@ public sealed class SystemModuleService
             _feedbacks[fb.Id] = fb;
         foreach (var up in PersistentStoreHelper.Load<List<UploadedFileMeta>>(UploadsMetaFile) ?? [])
             _uploads[up.Id] = up;
+        foreach (var st in PersistentStoreHelper.Load<List<SpeedTestRecord>>(SpeedTestsFile) ?? [])
+            _speedTests.Enqueue(st);
     }
 
     private static string NormalizeScope(string? scope) =>
@@ -241,4 +256,25 @@ public sealed class SystemModuleService
         }
         return list.OrderByDescending(f => f.CreatedAtUtc).ToList();
     }
+
+    // --- SpeedTests ---
+    public SpeedTestRecord RecordSpeedTest(SpeedTestRecord rec)
+    {
+        rec.Id = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        rec.TestedAtUtc = DateTime.UtcNow;
+        lock (_auditLock)
+        {
+            _speedTests.Enqueue(rec);
+            while (_speedTests.Count > 500) _speedTests.TryDequeue(out _);
+            PersistentStoreHelper.Save(SpeedTestsFile, _speedTests.ToList());
+        }
+        return rec;
+    }
+
+    public IReadOnlyList<SpeedTestRecord> ListSpeedTests(string deviceId) =>
+        _speedTests
+            .Where(s => string.Equals(s.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(s => s.TestedAtUtc)
+            .Take(20)
+            .ToList();
 }

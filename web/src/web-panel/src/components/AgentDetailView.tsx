@@ -53,6 +53,84 @@ export function AgentDetailView({
   onReload?: () => void;
 }) {
   const [tab, setTab] = useState<AgentTab>("overview");
+  const [speedTests, setSpeedTests] = useState<{ id: string; downloadMbps: number; uploadMbps: number; pingMs: number; source: string; testedAtUtc: string }[]>([]);
+  const [speedTesting, setSpeedTesting] = useState<null | "agent" | "browser">(null);
+  const [speedStatus, setSpeedStatus] = useState("");
+
+  const loadSpeedTests = async () => {
+    const r = await authFetch(`${apiBase}/api/devices/${device.deviceId}/speedtest`);
+    if (r.ok) setSpeedTests(await r.json());
+  };
+
+  useEffect(() => {
+    if (tab === "network") loadSpeedTests();
+  }, [tab, device.deviceId]);
+
+  const runAgentSpeedTest = async () => {
+    setSpeedTesting("agent");
+    setSpeedStatus("Ajan üzerinden hız testi başlatılıyor...");
+    try {
+      const r = await authFetch(`${apiBase}/api/devices/${device.deviceId}/speedtest`, { method: "POST" });
+      if (!r.ok) {
+        const d = await r.json().catch(() => null);
+        setSpeedStatus(d?.error || "Hız testi başlatılamadı.");
+        setSpeedTesting(null);
+        return;
+      }
+      setSpeedStatus("Ajan ölçümü yapıyor (yaklaşık 5–10 sn)...");
+      const prevId = speedTests[0]?.id;
+      for (let i = 0; i < 10; i++) {
+        await new Promise((res) => setTimeout(res, 2000));
+        const res = await authFetch(`${apiBase}/api/devices/${device.deviceId}/speedtest`);
+        if (res.ok) {
+          const list = await res.json();
+          setSpeedTests(list);
+          if (list[0]?.id && list[0].id !== prevId) {
+            setSpeedStatus("Ajan hız testi tamamlandı!");
+            setSpeedTesting(null);
+            return;
+          }
+        }
+      }
+      setSpeedStatus("Ajan v1.2.0 değilse yanıt dönmeyebilir; 'Tarayıcıdan Ölç' ile anlık test yapabilirsiniz.");
+    } finally {
+      setSpeedTesting(null);
+    }
+  };
+
+  const runBrowserSpeedTest = async () => {
+    setSpeedTesting("browser");
+    setSpeedStatus("Ping, indirme ve yükleme ölçülüyor...");
+    try {
+      const t0 = performance.now();
+      await fetch(`${apiBase}/api/speedtest/ping`, { cache: "no-store" });
+      const pingMs = Math.round((performance.now() - t0) * 10) / 10;
+
+      const d0 = performance.now();
+      const dlRes = await fetch(`${apiBase}/api/speedtest/download?mb=4`, { cache: "no-store" });
+      const dlBuf = await dlRes.arrayBuffer();
+      const dlSec = Math.max(0.05, (performance.now() - d0) / 1000);
+      const downloadMbps = Math.round(((dlBuf.byteLength * 8) / (dlSec * 1_000_000)) * 100) / 100;
+
+      const upPayload = new Uint8Array(2 * 1024 * 1024);
+      const u0 = performance.now();
+      await fetch(`${apiBase}/api/speedtest/upload`, { method: "POST", body: upPayload });
+      const upSec = Math.max(0.05, (performance.now() - u0) / 1000);
+      const uploadMbps = Math.round(((upPayload.byteLength * 8) / (upSec * 1_000_000)) * 100) / 100;
+
+      await authFetch(`${apiBase}/api/devices/${device.deviceId}/speedtest/record`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ downloadMbps, uploadMbps, pingMs, source: "Tarayıcı" })
+      });
+      await loadSpeedTests();
+      setSpeedStatus(`Ölçüm tamamlandı: ↓ ${downloadMbps} Mbps · ↑ ${uploadMbps} Mbps · ${pingMs} ms`);
+    } catch {
+      setSpeedStatus("Hız testi sırasında bağlantı hatası oluştu.");
+    } finally {
+      setSpeedTesting(null);
+    }
+  };
   const [monitoring, setMonitoring] = useState<AdvancedMonitoringSnapshot | null>(null);
   const [compliance, setCompliance] = useState<ComplianceReport | null>(null);
   const [history, setHistory] = useState<DeviceTelemetryPoint[]>([]);
@@ -505,6 +583,75 @@ export function AgentDetailView({
             <MiniStat label="Ağ Geçidi (Gateway)" value={primaryNic?.gatewayIp || "-"} />
             <MiniStat label="Bağlantı Hızı" value={primaryNic?.linkSpeedMbps ? `${primaryNic.linkSpeedMbps} Mbps` : "-"} color="#4ade80" />
             <MiniStat label="Toplam Trafik (↑ / ↓)" value={primaryNic ? `${primaryNic.bytesSentMb ?? 0} / ${primaryNic.bytesReceivedMb ?? 0} MB` : "-"} />
+          </div>
+
+          {/* İnternet Hız Testi Card */}
+          <div className="card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 15 }}>⚡ İnternet Hız Testi</h3>
+                <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
+                  Sunucu ile gerçek indirme (Download), yükleme (Upload) ve gecikme (Ping) ölçümü
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  onClick={runAgentSpeedTest}
+                  disabled={!device.isOnline || speedTesting !== null}
+                  className="btn-accent"
+                  style={{ opacity: !device.isOnline || speedTesting !== null ? 0.5 : 1 }}
+                >
+                  {speedTesting === "agent" ? "Ölçülüyor..." : "🖥 Ajan Üzerinden Başlat"}
+                </button>
+                <button
+                  onClick={runBrowserSpeedTest}
+                  disabled={speedTesting !== null}
+                  className="btn-dark"
+                  style={{ opacity: speedTesting !== null ? 0.5 : 1 }}
+                >
+                  {speedTesting === "browser" ? "Ölçülüyor..." : "🌐 Tarayıcıdan Ölç"}
+                </button>
+              </div>
+            </div>
+
+            {speedStatus && (
+              <div style={{ padding: "8px 12px", borderRadius: 8, background: "rgba(59,130,246,0.1)", border: "1px solid rgba(59,130,246,0.3)", color: "#93c5fd", fontSize: 12 }}>
+                {speedStatus}
+              </div>
+            )}
+
+            {speedTests.length > 0 && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
+                <MiniStat label="Son İndirme (Download)" value={`${speedTests[0].downloadMbps} Mbps`} color="#4ade80" />
+                <MiniStat label="Son Yükleme (Upload)" value={`${speedTests[0].uploadMbps} Mbps`} color="#60a5fa" />
+                <MiniStat label="Gecikme (Ping)" value={`${speedTests[0].pingMs} ms`} color="#facc15" />
+              </div>
+            )}
+
+            {speedTests.length > 0 && (
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr style={{ textAlign: "left", borderBottom: "1px solid #2a2a2e", color: "#71717a" }}>
+                    <th style={{ padding: 7 }}>Tarih</th>
+                    <th style={{ padding: 7 }}>Kaynak</th>
+                    <th style={{ padding: 7 }}>İndirme</th>
+                    <th style={{ padding: 7 }}>Yükleme</th>
+                    <th style={{ padding: 7 }}>Ping</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {speedTests.slice(0, 5).map((st) => (
+                    <tr key={st.id} style={{ borderBottom: "1px solid #242429" }}>
+                      <td style={{ padding: 7, color: "#a1a1aa" }}>{new Date(st.testedAtUtc).toLocaleString("tr-TR")}</td>
+                      <td style={{ padding: 7 }}>{st.source}</td>
+                      <td style={{ padding: 7, color: "#4ade80", fontWeight: 600 }}>{st.downloadMbps} Mbps</td>
+                      <td style={{ padding: 7, color: "#60a5fa", fontWeight: 600 }}>{st.uploadMbps} Mbps</td>
+                      <td style={{ padding: 7, color: "#facc15" }}>{st.pingMs} ms</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
 
           <div className="card" style={{ padding: 18 }}>

@@ -1647,6 +1647,36 @@ app.MapPost("/api/speedtest/upload", async (HttpContext ctx) =>
     return Results.Ok(new { receivedBytes = total, utc = DateTime.UtcNow });
 });
 
+app.MapGet("/api/devices/{deviceId}/speedtest", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    return Results.Ok(sysMod.ListSpeedTests(deviceId));
+});
+
+app.MapPost("/api/devices/{deviceId}/speedtest", async (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store, IHubContext<AgentHub, IAgentClient> hub) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    var connId = store.GetOnlineConnectionId(deviceId);
+    if (string.IsNullOrWhiteSpace(connId))
+        return Results.BadRequest(new { error = "Cihaz çevrimdışı olduğu için ajan üzerinden hız testi başlatılamıyor." });
+
+    await hub.Clients.Client(connId).RunSpeedTest();
+    return Results.Ok(new { started = true });
+});
+
+app.MapPost("/api/devices/{deviceId}/speedtest/record", (string deviceId, SpeedTestRecord req, HttpContext ctx, AuthService auth, DeviceStore store, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    req.DeviceId = deviceId;
+    return Results.Ok(sysMod.RecordSpeedTest(req));
+});
+
 // --- Plans & Downloads ---
 app.MapGet("/api/plans", (TenantLicenseService tenants) => Results.Ok(tenants.PlanMatrix));
 
