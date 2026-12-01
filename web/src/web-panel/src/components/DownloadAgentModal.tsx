@@ -52,7 +52,15 @@ export function DownloadAgentModal({
   const loadManifest = () => {
     fetch(`${apiBase}/api/downloads/manifest`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((data) => setManifest(data))
+      .then((data: ManifestResponse | null) => {
+        setManifest(data);
+        if (data?.version) {
+          const parts = data.version.split(".").map((n) => parseInt(n, 10));
+          if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
+            setUploadVersion(`${parts[0]}.${parts[1]}.${parts[2] + 1}`);
+          }
+        }
+      })
       .catch(() => setManifest(null));
   };
 
@@ -202,7 +210,7 @@ export function DownloadAgentModal({
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <span style={{ fontSize: 13, fontWeight: 600, color: "#fafafa" }}>{item.label}</span>
                   {item.available && (
-                    <span style={{ padding: "1px 7px", borderRadius: 999, fontSize: 11, fontWeight: 700, background: item.version === "1.2.0" ? "#14532d" : "#78350f", color: item.version === "1.2.0" ? "#86efac" : "#fde68a" }}>
+                    <span style={{ padding: "1px 7px", borderRadius: 999, fontSize: 11, fontWeight: 700, background: item.version === manifest?.version ? "#14532d" : "#78350f", color: item.version === manifest?.version ? "#86efac" : "#fde68a" }}>
                       v{item.version || "1.0.0"}
                     </span>
                   )}

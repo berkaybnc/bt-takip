@@ -1784,6 +1784,17 @@ void SaveReleaseMeta(string platformId, string version)
     File.WriteAllText(releaseMetaPath, System.Text.Json.JsonSerializer.Serialize(map, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
 }
 
+static string BumpPatchVersion(string? current, string baseline)
+{
+    var hasCur = Version.TryParse(current, out var cv);
+    var hasBase = Version.TryParse(baseline, out var bv);
+    if (!hasCur && hasBase) return $"{bv!.Major}.{bv.Minor}.{Math.Max(0, bv.Build)}";
+    if (!hasCur) return "1.2.0";
+    if (hasBase && bv is not null && cv is not null && bv > cv) return $"{bv.Major}.{bv.Minor}.{Math.Max(0, bv.Build)}";
+    var patch = cv!.Build < 0 ? 1 : cv.Build + 1;
+    return $"{cv.Major}.{cv.Minor}.{patch}";
+}
+
 // Auto-sync Docker-built Agent ZIPs (/app/built-releases) into persistent /app/releases on startup
 var builtReleasesDir = Environment.GetEnvironmentVariable("BUILT_RELEASES_DIR")
                        ?? Path.Combine(AppContext.BaseDirectory, "built-releases");
@@ -1811,28 +1822,35 @@ if (Directory.Exists(builtReleasesDir))
         var dstPath = Path.Combine(releasesDir, fname);
         if (!File.Exists(srcPath)) continue;
 
+        existingMeta.TryGetValue(pid, out var curMeta);
         var needsCopy = !File.Exists(dstPath);
-        if (!needsCopy)
-        {
-            if (!existingMeta.TryGetValue(pid, out var curMeta))
-            {
-                needsCopy = true; // Old pre-metadata v1.0.0 file -> upgrade automatically!
-            }
-            else if (Version.TryParse(builtVersion, out var bv) && Version.TryParse(curMeta.Version, out var cv) && bv > cv)
-            {
-                needsCopy = true;
-            }
-            else if (!string.Equals(ComputeFileSha256(srcPath), ComputeFileSha256(dstPath), StringComparison.OrdinalIgnoreCase))
-            {
-                needsCopy = true; // Any binary/script change inside the rebuilt ZIP -> always publish latest!
-            }
-        }
+        string? nextVersion = null;
 
         if (needsCopy)
         {
+            nextVersion = curMeta is null ? builtVersion : BumpPatchVersion(curMeta.Version, builtVersion);
+        }
+        else if (curMeta is null)
+        {
+            needsCopy = true;
+            nextVersion = builtVersion; // Old pre-metadata v1.0.0 file -> upgrade to baseline
+        }
+        else if (Version.TryParse(builtVersion, out var bv) && Version.TryParse(curMeta.Version, out var cv) && bv > cv)
+        {
+            needsCopy = true;
+            nextVersion = builtVersion;
+        }
+        else if (!string.Equals(ComputeFileSha256(srcPath), ComputeFileSha256(dstPath), StringComparison.OrdinalIgnoreCase))
+        {
+            needsCopy = true; // Any binary/script change inside the rebuilt ZIP -> auto-bump version!
+            nextVersion = BumpPatchVersion(curMeta.Version, builtVersion);
+        }
+
+        if (needsCopy && nextVersion is not null)
+        {
             File.Copy(srcPath, dstPath, overwrite: true);
-            SaveReleaseMeta(pid, builtVersion);
-            Console.WriteLine($"[AutoRelease] Synced {fname} (v{builtVersion}) into {releasesDir}");
+            SaveReleaseMeta(pid, nextVersion);
+            Console.WriteLine($"[AutoRelease] Synced {fname} (v{nextVersion}) into {releasesDir}");
         }
     }
 }
@@ -1885,7 +1903,12 @@ app.MapGet("/api/downloads/manifest", () =>
         };
     });
 
-    var version = Environment.GetEnvironmentVariable("AGENT_LATEST_VERSION") ?? "1.2.0";
+    var baseVersion = Environment.GetEnvironmentVariable("AGENT_LATEST_VERSION") ?? "1.2.0";
+    var version = metaMap.Values
+        .Select(m => m.Version)
+        .Append(baseVersion)
+        .OrderByDescending(v => Version.TryParse(v, out var parsed) ? parsed : new Version(0, 0, 0))
+        .First();
     return Results.Ok(new { version, items });
 });
 
@@ -1980,9 +2003,20 @@ app.MapPost("/api/downloads/upload/{platform}", async (string platform, HttpCont
     var totalChunksStr = ctx.Request.Query["totalChunks"].FirstOrDefault();
 
     var versionParam = ctx.Request.Query["version"].FirstOrDefault();
-    var releaseVersion = !string.IsNullOrWhiteSpace(versionParam)
-        ? versionParam.Trim()
-        : (Environment.GetEnvironmentVariable("AGENT_LATEST_VERSION") ?? "1.2.0");
+    var baselineVer = Environment.GetEnvironmentVariable("AGENT_LATEST_VERSION") ?? "1.2.0";
+    var existingMap = LoadReleaseMeta();
+    var currentVer = existingMap.TryGetValue(platform, out var curPlatformMeta) ? curPlatformMeta.Version : null;
+    string releaseVersion;
+    if (!string.IsNullOrWhiteSpace(versionParam) &&
+        Version.TryParse(versionParam.Trim(), out var reqVer) &&
+        (!Version.TryParse(currentVer, out var curParsed) || reqVer > curParsed))
+    {
+        releaseVersion = versionParam.Trim();
+    }
+    else
+    {
+        releaseVersion = BumpPatchVersion(currentVer, baselineVer);
+    }
 
     if (int.TryParse(chunkIndexStr, out var chunkIndex) && int.TryParse(totalChunksStr, out var totalChunks) && totalChunks > 0)
     {
