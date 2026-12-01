@@ -50,6 +50,33 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 app.UseCors();
 
+// Ensure every non-root user has their own Customer Organization & CustomerToken so
+// logging in with their account automatically binds downloaded agents to their company!
+{
+    var authSvc = app.Services.GetRequiredService<AuthService>();
+    var tenantSvc = app.Services.GetRequiredService<TenantLicenseService>();
+    foreach (var u in authSvc.ListUsers())
+    {
+        if (u.Id == "USR-ROOT") continue;
+        if (!string.IsNullOrWhiteSpace(u.CustomerToken)) continue;
+
+        var companyName = !string.IsNullOrWhiteSpace(u.FullName) && !u.FullName.Contains('@')
+            ? u.FullName
+            : u.Email.Split('@').FirstOrDefault() ?? "Müşteri";
+        var existingOrg = tenantSvc.GetOrganizations()
+            .FirstOrDefault(o => string.Equals(o.Name, companyName, StringComparison.OrdinalIgnoreCase));
+        var org = existingOrg ?? tenantSvc.CreateOrganization(new OrganizationDto
+        {
+            Name = companyName,
+            RoleType = "Customer",
+            PlanTier = "Standard",
+            MaxDevices = 5,
+            TrialEndsAtUtc = DateTime.UtcNow.AddDays(30)
+        });
+        authSvc.AssignUserOrganization(u.Id, org.Id, org.Name, org.CustomerToken);
+    }
+}
+
 static (AuthUserDto? User, string? EffectiveToken) ResolveScope(HttpContext ctx, AuthService auth, string? requestedToken = null)
 {
     var header = ctx.Request.Headers.Authorization.FirstOrDefault()
@@ -206,19 +233,38 @@ app.MapPost("/api/users", (HttpContext ctx, CreateUserRequestDto req, AuthServic
     var targetToken = string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
         ? req.CustomerToken?.Trim()
         : scope;
-    var org = !string.IsNullOrWhiteSpace(targetToken) ? tenants.FindByToken(targetToken) : null;
     var fullName = $"{req.FirstName} {req.LastName}".Trim();
+    OrganizationDto? org = null;
+
+    if (!string.IsNullOrWhiteSpace(targetToken) && targetToken != "__NEW_COMPANY__")
+    {
+        org = tenants.FindByToken(targetToken);
+    }
+    else if (string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
+    {
+        // Automatically create a dedicated Customer Organization + unique CustomerToken for this customer!
+        var newOrgName = !string.IsNullOrWhiteSpace(req.NewCompanyName)
+            ? req.NewCompanyName.Trim()
+            : (!string.IsNullOrWhiteSpace(fullName) ? fullName : req.Email.Split('@')[0]);
+        org = tenants.CreateOrganization(new OrganizationDto
+        {
+            Name = newOrgName,
+            RoleType = "Customer",
+            PlanTier = "Standard",
+            MaxDevices = 5,
+            TrialEndsAtUtc = DateTime.UtcNow.AddDays(30)
+        });
+        targetToken = org.CustomerToken;
+    }
 
     var created = auth.RegisterUser(new AuthUserDto
     {
         Email = req.Email.Trim(),
         FullName = string.IsNullOrWhiteSpace(fullName) ? req.Email.Trim() : fullName,
-        Role = string.IsNullOrWhiteSpace(targetToken) && string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
-            ? "SuperAdmin"
-            : "CompanyAdmin",
-        SystemRole = string.IsNullOrWhiteSpace(req.SystemRole) ? "Rol Yok" : req.SystemRole.Trim(),
+        Role = "CompanyAdmin",
+        SystemRole = string.IsNullOrWhiteSpace(req.SystemRole) ? "Organizasyon Admin" : req.SystemRole.Trim(),
         OrgId = org?.Id ?? user.OrgId,
-        OrgName = org?.Name ?? (string.IsNullOrWhiteSpace(targetToken) ? "Medicom Bilişim" : targetToken),
+        OrgName = org?.Name ?? user.OrgName ?? "Müşteri",
         OrgType = org?.RoleType == "Provider" ? "Sağlayıcı" : "Müşteri",
         CustomerToken = org?.CustomerToken ?? targetToken,
         Status = req.IsActive ? "Aktif" : "Pasif",

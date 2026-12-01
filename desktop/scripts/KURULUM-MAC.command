@@ -31,8 +31,9 @@ else
   echo "    - UYARI: agent-config.json bulunamadi, varsayilan ayarlar kullanilacak."
 fi
 
-# Gatekeeper karantina etiketini temizle
+# Gatekeeper karantina etiketini temizle ve Apple Silicon (M1-M6+) icin ad-hoc imzala
 xattr -dr com.apple.quarantine "$INSTALL_DIR" 2>/dev/null || true
+codesign --force --sign - "$INSTALL_DIR/Agent.Service" 2>/dev/null || true
 
 echo "[3/4] macOS LaunchDaemon servisi olusturuluyor..."
 cat <<EOF > "$PLIST_PATH"

@@ -115,7 +115,8 @@ export function UsersManagementView({
   const [lastName, setLastName] = useState("");
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
-  const [selectedOrgToken, setSelectedOrgToken] = useState(defaultCustomerToken || orgs[0]?.customerToken || "");
+  const [selectedOrgToken, setSelectedOrgToken] = useState(defaultCustomerToken || "__NEW_COMPANY__");
+  const [newCompanyName, setNewCompanyName] = useState("");
   const [systemRole, setSystemRole] = useState("Rol Yok");
   const [country, setCountry] = useState("");
   const [city, setCity] = useState("");
@@ -205,7 +206,8 @@ export function UsersManagementView({
     setLastName("");
     setPassword("");
     setShowPwd(false);
-    setSelectedOrgToken(defaultCustomerToken || companyFilter || orgs[0]?.customerToken || "");
+    setSelectedOrgToken(defaultCustomerToken || (isSuperAdmin ? "__NEW_COMPANY__" : (companyFilter || orgs[0]?.customerToken || "")));
+    setNewCompanyName("");
     setSystemRole("Rol Yok");
     setCountry("");
     setCity("");
@@ -274,6 +276,7 @@ export function UsersManagementView({
           lastName: lastName.trim(),
           password: password.trim(),
           customerToken: selectedOrgToken || undefined,
+          newCompanyName: selectedOrgToken === "__NEW_COMPANY__" ? newCompanyName.trim() : undefined,
           systemRole: systemRole.replace(" (Sistem Rolü)", ""),
           country,
           city,
@@ -493,7 +496,22 @@ export function UsersManagementView({
                       </td>
                       <td style={{ padding: "10px 10px", fontWeight: 600, color: "#fafafa" }}>{u.fullName}</td>
                       <td style={{ padding: "10px 10px", color: "#a1a1aa", wordBreak: "break-all" }}>{u.email}</td>
-                      <td style={{ padding: "10px 10px", color: "#e4e4e7" }}>{u.orgName || "Medicom Bilişim"}</td>
+                      <td style={{ padding: "10px 10px", color: "#e4e4e7" }}>
+                        <div>{u.orgName || "Medicom Bilişim"}</div>
+                        {u.customerToken && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(u.customerToken || "");
+                              flash(`Firma anahtarı kopyalandı: ${u.customerToken}`);
+                            }}
+                            title="Firma kurulum anahtarını (CustomerToken) kopyala"
+                            style={{ marginTop: 3, background: "#18181b", border: "1px solid #27272a", borderRadius: 4, padding: "1px 6px", fontSize: 10, fontFamily: "monospace", color: "#60a5fa", cursor: "pointer" }}
+                          >
+                            🔑 {u.customerToken.slice(0, 10)}… 📋
+                          </button>
+                        )}
+                      </td>
                       <td style={{ padding: "10px 10px" }}>
                         <span
                           style={{
@@ -793,15 +811,24 @@ export function UsersManagementView({
                 className="input-dark"
                 style={{ width: "100%" }}
               >
-                {isSuperAdmin && <option value="">Medicom Bilişim • Sağlayıcı (Süper Admin)</option>}
+                {isSuperAdmin && !editingUser && <option value="__NEW_COMPANY__">➕ Yeni Müşteri Firması Oluştur (Otomatik Key)</option>}
                 {orgs.map((o) => (
                   <option key={o.id} value={o.customerToken}>
-                    {o.name} • {o.roleType === "Provider" ? "Sağlayıcı" : "Müşteri"}
+                    {o.name} • {o.roleType === "Provider" ? "Sağlayıcı" : "Müşteri"} ({o.customerToken.slice(0, 8)}…)
                   </option>
                 ))}
               </select>
+              {isSuperAdmin && !editingUser && selectedOrgToken === "__NEW_COMPANY__" && (
+                <input
+                  value={newCompanyName}
+                  onChange={(e) => setNewCompanyName(e.target.value)}
+                  placeholder="Müşteri Firma Adı (boş bırakılırsa Ad Soyad kullanılır)"
+                  className="input-dark"
+                  style={{ width: "100%", marginTop: 8 }}
+                />
+              )}
               <div style={{ fontSize: 11, color: "#71717a", marginTop: 3 }}>
-                Kullanıcı yetki kapsamı organizasyon tipine göre otomatik atanacaktır
+                Bu müşteri hesabıyla giriş yapılıp indirilen tüm ajanlar otomatik olarak bu firmanın anahtarıyla bağlanır.
               </div>
             </div>
 

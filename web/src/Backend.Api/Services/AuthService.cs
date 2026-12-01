@@ -31,6 +31,7 @@ public sealed record CreateUserRequestDto
     public string LastName { get; init; } = string.Empty;
     public string Password { get; init; } = string.Empty;
     public string? CustomerToken { get; init; }
+    public string? NewCompanyName { get; init; }
     public string SystemRole { get; init; } = "Organizasyon Admin";
     public string Country { get; init; } = string.Empty;
     public string City { get; init; } = string.Empty;
@@ -269,6 +270,28 @@ public sealed class AuthService
         };
         PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
         return updatedProfile;
+    }
+
+    public AuthUserDto? AssignUserOrganization(string id, string orgId, string orgName, string customerToken, string role = "CompanyAdmin")
+    {
+        var existing = _usersByEmail.Values.FirstOrDefault(u => u.Profile.Id == id);
+        if (existing is null) return null;
+        var updated = existing.Profile with
+        {
+            Role = role,
+            OrgId = orgId,
+            OrgName = orgName,
+            OrgType = "Müşteri",
+            CustomerToken = customerToken
+        };
+        _usersByEmail[updated.Email.Trim()] = new StoredUser
+        {
+            Profile = updated,
+            PasswordHash = existing.PasswordHash,
+            TwoFactorSecret = existing.TwoFactorSecret
+        };
+        PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
+        return updated;
     }
 
     public AuthUserDto? SetUserStatus(string id, string status)
