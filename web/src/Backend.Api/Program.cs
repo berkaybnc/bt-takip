@@ -1683,6 +1683,28 @@ app.MapGet("/api/plans", (TenantLicenseService tenants) => Results.Ok(tenants.Pl
 var releasesDir = Environment.GetEnvironmentVariable("RELEASES_DIR")
                   ?? Path.Combine(AppContext.BaseDirectory, "releases");
 Directory.CreateDirectory(releasesDir);
+var releaseMetaPath = Path.Combine(releasesDir, "manifest-meta.json");
+
+Dictionary<string, ReleaseFileMetaDto> LoadReleaseMeta()
+{
+    try
+    {
+        if (File.Exists(releaseMetaPath))
+        {
+            var json = File.ReadAllText(releaseMetaPath);
+            return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, ReleaseFileMetaDto>>(json) ?? new();
+        }
+    }
+    catch { }
+    return new();
+}
+
+void SaveReleaseMeta(string platformId, string version)
+{
+    var map = LoadReleaseMeta();
+    map[platformId] = new ReleaseFileMetaDto(version.Trim(), DateTime.UtcNow);
+    File.WriteAllText(releaseMetaPath, System.Text.Json.JsonSerializer.Serialize(map, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+}
 
 app.MapGet("/api/downloads/manifest", () =>
 {
@@ -1695,15 +1717,28 @@ app.MapGet("/api/downloads/manifest", () =>
         new { id = "linux-x64", label = "Linux (64-bit / Ubuntu, Debian, Pardus) — Ajan Servisi", fileName = "ITPlatform-Agent-linux-x64.zip" }
     };
 
+    var metaMap = LoadReleaseMeta();
     var items = platforms.Select(p =>
     {
         var fullPath = Path.Combine(releasesDir, p.fileName);
         var localExists = File.Exists(fullPath);
         string? sha256 = null;
+        DateTime? uploadedAtUtc = null;
+        string? fileVersion = null;
         if (localExists)
         {
             using var fs = File.OpenRead(fullPath);
             sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
+            if (metaMap.TryGetValue(p.id, out var m))
+            {
+                fileVersion = m.Version;
+                uploadedAtUtc = m.UploadedAtUtc;
+            }
+            else
+            {
+                fileVersion = "1.0.0";
+                uploadedAtUtc = File.GetLastWriteTimeUtc(fullPath);
+            }
         }
         return new
         {
@@ -1711,6 +1746,8 @@ app.MapGet("/api/downloads/manifest", () =>
             p.label,
             p.fileName,
             available = localExists,
+            version = fileVersion,
+            uploadedAtUtc,
             sizeBytes = localExists ? new FileInfo(fullPath).Length : 0L,
             sha256,
             downloadUrl = $"/api/downloads/{p.id}"
@@ -1811,6 +1848,11 @@ app.MapPost("/api/downloads/upload/{platform}", async (string platform, HttpCont
     var chunkIndexStr = ctx.Request.Query["chunkIndex"].FirstOrDefault();
     var totalChunksStr = ctx.Request.Query["totalChunks"].FirstOrDefault();
 
+    var versionParam = ctx.Request.Query["version"].FirstOrDefault();
+    var releaseVersion = !string.IsNullOrWhiteSpace(versionParam)
+        ? versionParam.Trim()
+        : (Environment.GetEnvironmentVariable("AGENT_LATEST_VERSION") ?? "1.2.0");
+
     if (int.TryParse(chunkIndexStr, out var chunkIndex) && int.TryParse(totalChunksStr, out var totalChunks) && totalChunks > 0)
     {
         var partPath = $"{fullPath}.part";
@@ -1824,7 +1866,8 @@ app.MapPost("/api/downloads/upload/{platform}", async (string platform, HttpCont
         if (chunkIndex + 1 >= totalChunks)
         {
             File.Move(partPath, fullPath, overwrite: true);
-            return Results.Ok(new { uploaded = true, completed = true, fileName, sizeBytes = new FileInfo(fullPath).Length });
+            SaveReleaseMeta(platform, releaseVersion);
+            return Results.Ok(new { uploaded = true, completed = true, fileName, version = releaseVersion, sizeBytes = new FileInfo(fullPath).Length });
         }
 
         return Results.Ok(new { uploaded = true, completed = false, chunkIndex, totalChunks });
@@ -1836,7 +1879,8 @@ app.MapPost("/api/downloads/upload/{platform}", async (string platform, HttpCont
         await fs.FlushAsync();
     }
 
-    return Results.Ok(new { uploaded = true, completed = true, fileName, sizeBytes = new FileInfo(fullPath).Length });
+    SaveReleaseMeta(platform, releaseVersion);
+    return Results.Ok(new { uploaded = true, completed = true, fileName, version = releaseVersion, sizeBytes = new FileInfo(fullPath).Length });
 });
 
 app.MapGet("/api/downloads/config", (string? token, HttpContext ctx) =>
@@ -1872,3 +1916,4 @@ public sealed record DeskUnattendedToggleDto(bool Enabled);
 public sealed record TwoFactorCodeDto(string Code);
 public sealed record TestEmailDto(string? ToEmail);
 public sealed record SeatTransferDto(string TargetCustomerOrgId, int Seats);
+public sealed record ReleaseFileMetaDto(string Version, DateTime UploadedAtUtc);

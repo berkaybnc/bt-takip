@@ -9,7 +9,10 @@ interface ReleaseItem {
   label: string;
   fileName: string;
   available: boolean;
+  version?: string | null;
+  uploadedAtUtc?: string | null;
   sizeBytes: number;
+  sha256?: string | null;
   downloadUrl: string;
 }
 
@@ -37,6 +40,7 @@ export function DownloadAgentModal({
   );
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [uploadMsg, setUploadMsg] = useState("");
+  const [uploadVersion, setUploadVersion] = useState("1.2.0");
 
   useEffect(() => {
     if (!selectedToken) {
@@ -72,7 +76,7 @@ export function DownloadAgentModal({
         setUploadMsg(`${file.name} yükleniyor... %${pct} (${i + 1}/${totalChunks})`);
 
         const res = await authFetch(
-          `${apiBase}/api/downloads/upload/${platformId}?chunkIndex=${i}&totalChunks=${totalChunks}`,
+          `${apiBase}/api/downloads/upload/${platformId}?chunkIndex=${i}&totalChunks=${totalChunks}&version=${encodeURIComponent(uploadVersion.trim() || "1.2.0")}`,
           {
             method: "POST",
             headers: { "Content-Type": "application/octet-stream" },
@@ -165,6 +169,19 @@ export function DownloadAgentModal({
           </div>
         )}
 
+        {isSuperAdmin && (
+          <div style={{ marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 12px", background: "#141417", border: "1px solid #27272a", borderRadius: 8 }}>
+            <span style={{ fontSize: 12, color: "#a1a1aa" }}>Yüklenecek Paket Sürüm Etiketi:</span>
+            <input
+              value={uploadVersion}
+              onChange={(e) => setUploadVersion(e.target.value)}
+              placeholder="1.2.0"
+              className="input-dark"
+              style={{ width: 110, textAlign: "center", fontWeight: 600 }}
+            />
+          </div>
+        )}
+
         {/* Platform Release List */}
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {(manifest?.items ?? []).map((item) => (
@@ -182,9 +199,19 @@ export function DownloadAgentModal({
               }}
             >
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: "#fafafa" }}>{item.label}</div>
-                <div style={{ fontSize: 11, color: "#71717a", fontFamily: "monospace" }}>
-                  {item.fileName} {item.available ? `• ${(item.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : "• Henüz yüklenmedi"}
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: "#fafafa" }}>{item.label}</span>
+                  {item.available && (
+                    <span style={{ padding: "1px 7px", borderRadius: 999, fontSize: 11, fontWeight: 700, background: item.version === "1.2.0" ? "#14532d" : "#78350f", color: item.version === "1.2.0" ? "#86efac" : "#fde68a" }}>
+                      v{item.version || "1.0.0"}
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: 11, color: "#71717a", fontFamily: "monospace", marginTop: 2 }}>
+                  {item.fileName}{" "}
+                  {item.available
+                    ? `• ${(item.sizeBytes / (1024 * 1024)).toFixed(1)} MB${item.uploadedAtUtc ? ` • ${new Date(item.uploadedAtUtc).toLocaleString("tr-TR")}` : ""}`
+                    : "• Henüz yüklenmedi"}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 6, alignItems: "center" }}>

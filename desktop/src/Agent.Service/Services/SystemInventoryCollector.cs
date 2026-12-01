@@ -188,7 +188,7 @@ public sealed class SystemInventoryCollector
             VirtualizationType = GetVirtualizationType(),
             DomainName = Environment.UserDomainName,
             ActiveUser = Environment.UserName,
-            AgentVersion = "1.0.0",
+            AgentVersion = AgentAutoUpdater.CurrentVersion,
             CustomerToken = customerToken,
             Disks = disks,
             NetworkInterfaces = networks,
