@@ -107,10 +107,19 @@ public sealed class EnterpriseSecurityService
     }
 
     // --- Ransomware Protection ---
+    private const string RansomwareFile = "ransomware-alerts.json";
+
+    public EnterpriseSecurityService()
+    {
+        foreach (var a in PersistentStoreHelper.Load<List<RansomwareAlertDto>>(RansomwareFile) ?? [])
+            _ransomwareAlerts.Enqueue(a);
+    }
+
     public RansomwareAlertDto RecordRansomwareAlert(RansomwareAlertDto alert)
     {
         _ransomwareAlerts.Enqueue(alert);
         while (_ransomwareAlerts.Count > 200) _ransomwareAlerts.TryDequeue(out _);
+        PersistentStoreHelper.Save(RansomwareFile, _ransomwareAlerts.ToList());
         return alert;
     }
 

@@ -35,4 +35,5 @@ public interface IAgentHubServer
     Task ReportUpdateOperationResult(string operationId, string deviceId, bool success, string details);
     Task ReportDeploymentResult(string deploymentId, string deviceId, bool success, int exitCode, string output);
     Task ReportSpeedTestResult(string deviceId, double downloadMbps, double uploadMbps, double pingMs);
+    Task ReportRansomwareAlert(RansomwareAlertDto alert);
 }

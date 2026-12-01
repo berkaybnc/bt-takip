@@ -11,6 +11,7 @@ public sealed class Worker(
     AdvancedMonitoringCollector monitoringCollector) : BackgroundService
 {
     private HubConnection? _connection;
+    private readonly RansomwareWatchService _ransomwareWatcher = new();
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -107,6 +108,14 @@ public sealed class Worker(
             }
         });
 
+        _ransomwareWatcher.Start(collector.DeviceId, Environment.MachineName, async alert =>
+        {
+            if (_connection?.State == HubConnectionState.Connected)
+            {
+                await _connection.InvokeAsync("ReportRansomwareAlert", alert, stoppingToken);
+            }
+        });
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -127,6 +136,12 @@ public sealed class Worker(
                     var adv = monitoringCollector.CollectSnapshot();
                     await _connection.InvokeAsync("SendAdvancedMonitoring", adv, stoppingToken);
                 }
+
+                // Auto-update check on tick 12 (~2 min after boot) and every 6 hours (2160 ticks)
+                if (tickCount == 12 || (tickCount > 0 && tickCount % 2160 == 0))
+                {
+                    _ = AgentAutoUpdater.CheckAndApplyUpdateAsync(serverUrl, logger, stoppingToken);
+                }
                 tickCount++;
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
@@ -141,6 +156,7 @@ public sealed class Worker(
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
+        _ransomwareWatcher.Dispose();
         if (_connection is not null)
             await _connection.DisposeAsync();
 

@@ -17,6 +17,9 @@ public sealed class AdvancedMonitoringCollector(SystemInventoryCollector baseCol
             Environment.MachineName,
             processes,
             smartDisks);
+        securityEvents.AddRange(WindowsEventSecurityMonitor.EvaluateEventLogRules(
+            baseCollector.DeviceId,
+            Environment.MachineName));
 
         return new AdvancedMonitoringSnapshotDto
         {

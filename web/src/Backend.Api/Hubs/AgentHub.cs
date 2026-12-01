@@ -11,6 +11,7 @@ public sealed class AgentHub(
     GeoLocationService geo,
     SystemModuleService sysMod,
     OperationsStoreService ops,
+    EnterpriseSecurityService security,
     ILogger<AgentHub> logger) : Hub<IAgentClient>, IAgentHubServer
 {
     private void TriggerLocationResolve(string deviceId)
@@ -181,6 +182,14 @@ public sealed class AgentHub(
     {
         logger.LogInformation("SpeedTest from {DeviceId}: Down={Down:F1} Mbps, Up={Up:F1} Mbps, Ping={Ping:F0} ms",
             deviceId, downloadMbps, uploadMbps, pingMs);
+        return Task.CompletedTask;
+    }
+
+    public Task ReportRansomwareAlert(RansomwareAlertDto alert)
+    {
+        security.RecordRansomwareAlert(alert);
+        logger.LogWarning("RANSOMWARE ALERT on {Hostname}: {Dir} ({Rate}/min, {Ext})",
+            alert.Hostname, alert.AffectedDirectory, alert.ModifiedFilesPerMinute, alert.SuspiciousExtension);
         return Task.CompletedTask;
     }
 

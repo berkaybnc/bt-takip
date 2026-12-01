@@ -1669,6 +1669,12 @@ app.MapGet("/api/downloads/manifest", () =>
     {
         var fullPath = Path.Combine(releasesDir, p.fileName);
         var localExists = File.Exists(fullPath);
+        string? sha256 = null;
+        if (localExists)
+        {
+            using var fs = File.OpenRead(fullPath);
+            sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
+        }
         return new
         {
             p.id,
@@ -1676,11 +1682,13 @@ app.MapGet("/api/downloads/manifest", () =>
             p.fileName,
             available = localExists,
             sizeBytes = localExists ? new FileInfo(fullPath).Length : 0L,
+            sha256,
             downloadUrl = $"/api/downloads/{p.id}"
         };
     });
 
-    return Results.Ok(new { version = "1.1.0", items });
+    var version = Environment.GetEnvironmentVariable("AGENT_LATEST_VERSION") ?? "1.2.0";
+    return Results.Ok(new { version, items });
 });
 
 static string? ResolveReleaseFileName(string platform) => platform switch
