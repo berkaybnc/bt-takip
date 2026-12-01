@@ -39,17 +39,42 @@ public partial class MainWindow : Window
         SidebarRemoteIdText.Text = $"ID: {_collector.RemoteId}";
         ConnectionPasswordText.Text = GeneratePassword();
         LoadExternalConfigIfPresent();
-        RenderLocalInventory();
-        RenderLocalMonitoring();
-        UpdateLocalKpis(_collector.CollectTelemetry());
+        InventorySummaryText.Text = "Envanter arka planda taranıyor...";
+        MonitoringSummaryText.Text = "Sistem izleme arka planda taranıyor...";
 
         _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         _telemetryTimer.Tick += async (_, _) => await SendTelemetryTickAsync();
 
-        if (!string.IsNullOrWhiteSpace(CustomerTokenBox.Text))
+        Opened += async (_, _) =>
         {
-            Opened += (_, _) => OnConnectClicked(null, new RoutedEventArgs());
-        }
+            try
+            {
+                var snap = await Task.Run(() => _collector.CollectTelemetry());
+                UpdateLocalKpis(snap);
+            }
+            catch { }
+
+            if (!string.IsNullOrWhiteSpace(CustomerTokenBox.Text))
+            {
+                OnConnectClicked(null, new RoutedEventArgs());
+            }
+            else
+            {
+                try
+                {
+                    var token = (CustomerTokenBox.Text ?? "demo-org-token").Trim();
+                    var inv = await Task.Run(() => _collector.CollectInventory(token));
+                    ApplyLocalInventory(inv);
+                }
+                catch { }
+                try
+                {
+                    var mon = await Task.Run(() => _monitoringCollector.CollectSnapshot());
+                    ApplyLocalMonitoring(mon);
+                }
+                catch { }
+            }
+        };
     }
 
     private void LoadExternalConfigIfPresent()
@@ -108,7 +133,9 @@ public partial class MainWindow : Window
 
     private async void OnConnectClicked(object? sender, RoutedEventArgs e)
     {
-        var serverUrl = (ServerUrlBox.Text ?? "http://localhost:5100").Trim().TrimEnd('/');
+        var serverUrl = (ServerUrlBox.Text ?? "https://envanter.medicom.net.tr").Trim().TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(serverUrl) || serverUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase))
+            serverUrl = "https://envanter.medicom.net.tr";
         var token = (CustomerTokenBox.Text ?? "demo-org-token").Trim();
 
         try
@@ -123,10 +150,12 @@ public partial class MainWindow : Window
 
             await _hub.StartAsync();
 
-            var inventory = _collector.CollectInventory(token);
+            var inventory = await Task.Run(() => _collector.CollectInventory(token));
+            ApplyLocalInventory(inventory);
             await _hub.InvokeAsync("RegisterAgent", inventory);
             await SendTelemetryTickAsync();
-            var monSnapshot = RenderLocalMonitoring();
+            var monSnapshot = await Task.Run(() => _monitoringCollector.CollectSnapshot());
+            ApplyLocalMonitoring(monSnapshot);
             await _hub.InvokeAsync("SendAdvancedMonitoring", monSnapshot);
 
             _telemetryTimer.Start();
@@ -456,6 +485,12 @@ public partial class MainWindow : Window
     private AdvancedMonitoringSnapshotDto RenderLocalMonitoring()
     {
         var snap = _monitoringCollector.CollectSnapshot();
+        ApplyLocalMonitoring(snap);
+        return snap;
+    }
+
+    private void ApplyLocalMonitoring(AdvancedMonitoringSnapshotDto snap)
+    {
         var sb = new StringBuilder();
         sb.AppendLine("=== THERMAL & SENSORS ===");
         sb.AppendLine($"  CPU Sıcaklığı : {(snap.Thermal.CpuTempCelsius.HasValue ? $"{snap.Thermal.CpuTempCelsius:F1} °C" : "Sensör erişimi kısıtlı / yok")}");
@@ -487,7 +522,6 @@ public partial class MainWindow : Window
 
         MonitoringSummaryText.Text = sb.ToString();
         MonitoringMetaText.Text = $"{snap.SmartDisks.Count} disk • {snap.TopProcesses.Count} süreç • {snap.SecurityEvents.Count} güvenlik bulgusu";
-        return snap;
     }
 
     private async void OnSubmitTicketClicked(object? sender, RoutedEventArgs e)
@@ -549,7 +583,12 @@ public partial class MainWindow : Window
     {
         var token = (CustomerTokenBox.Text ?? "demo-org-token").Trim();
         var inv = _collector.CollectInventory(token);
+        ApplyLocalInventory(inv);
+        return inv;
+    }
 
+    private void ApplyLocalInventory(HardwareInventoryDto inv)
+    {
         var sb = new StringBuilder();
         sb.AppendLine($"Cihaz ID       : {inv.DeviceId}");
         sb.AppendLine($"Remote ID      : {inv.RemoteId}");
@@ -576,7 +615,6 @@ public partial class MainWindow : Window
 
         InventorySummaryText.Text = sb.ToString();
         InventoryMetaText.Text = $"{inv.Disks.Count} disk • {inv.NetworkInterfaces.Count} ağ arayüzü • {inv.InstalledSoftware.Count} yazılım";
-        return inv;
     }
 
     private void SetConnectedVisuals(bool connected, string serverUrl)
