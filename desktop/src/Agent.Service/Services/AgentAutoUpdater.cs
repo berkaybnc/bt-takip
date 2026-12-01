@@ -14,6 +14,36 @@ public static class AgentAutoUpdater
 {
     public const string CurrentVersion = "1.2.0";
 
+    public static string GetEffectiveVersion()
+    {
+        try
+        {
+            var verFile = Path.Combine(AppContext.BaseDirectory, "installed-version.txt");
+            if (File.Exists(verFile))
+            {
+                var v = File.ReadAllText(verFile).Trim();
+                if (Version.TryParse(v, out _)) return v;
+            }
+        }
+        catch { }
+        return CurrentVersion;
+    }
+
+    private static string? GetInstalledSha256()
+    {
+        try
+        {
+            var shaFile = Path.Combine(AppContext.BaseDirectory, "installed-sha256.txt");
+            if (File.Exists(shaFile))
+            {
+                var s = File.ReadAllText(shaFile).Trim();
+                if (!string.IsNullOrWhiteSpace(s)) return s;
+            }
+        }
+        catch { }
+        return null;
+    }
+
     private static string ResolvePlatformId()
     {
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "win-x64-agent";
@@ -31,14 +61,12 @@ public static class AgentAutoUpdater
             var json = await http.GetStringAsync($"{baseUrl}/api/downloads/manifest", ct);
             using var doc = JsonDocument.Parse(json);
 
-            var remoteVersionStr = doc.RootElement.TryGetProperty("version", out var vEl) ? vEl.GetString() : null;
-            if (string.IsNullOrWhiteSpace(remoteVersionStr)) return;
-            if (!Version.TryParse(remoteVersionStr, out var remoteVer) || !Version.TryParse(CurrentVersion, out var localVer)) return;
-            if (remoteVer <= localVer) return;
-
+            var effectiveLocal = GetEffectiveVersion();
             var platformId = ResolvePlatformId();
             string? downloadUrl = null;
             string? expectedSha256 = null;
+            string? remoteVersionStr = doc.RootElement.TryGetProperty("version", out var vEl) ? vEl.GetString() : null;
+
             if (doc.RootElement.TryGetProperty("items", out var itemsEl))
             {
                 foreach (var item in itemsEl.EnumerateArray())
@@ -49,12 +77,25 @@ public static class AgentAutoUpdater
                     {
                         downloadUrl = item.TryGetProperty("downloadUrl", out var dlEl) ? dlEl.GetString() : null;
                         expectedSha256 = item.TryGetProperty("sha256", out var shEl) ? shEl.GetString() : null;
+                        var itemVer = item.TryGetProperty("version", out var ivEl) ? ivEl.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(itemVer)) remoteVersionStr = itemVer;
                         break;
                     }
                 }
             }
 
-            if (string.IsNullOrWhiteSpace(downloadUrl)) return;
+            if (string.IsNullOrWhiteSpace(remoteVersionStr) || string.IsNullOrWhiteSpace(downloadUrl)) return;
+            if (!Version.TryParse(remoteVersionStr, out var remoteVer) || !Version.TryParse(effectiveLocal, out var localVer)) return;
+            if (remoteVer <= localVer) return;
+
+            var installedSha = GetInstalledSha256();
+            if (!string.IsNullOrWhiteSpace(expectedSha256) &&
+                !string.IsNullOrWhiteSpace(installedSha) &&
+                string.Equals(expectedSha256.Trim(), installedSha.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return; // Already applied this exact package SHA-256
+            }
+
             var fullUrl = downloadUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? downloadUrl : $"{baseUrl}{downloadUrl}";
             logger.LogInformation("AutoUpdater: New version {Remote} available (current {Local}). Downloading {Url}", remoteVer, localVer, fullUrl);
 
@@ -66,25 +107,29 @@ public static class AgentAutoUpdater
             await using (var stream = await http.GetStreamAsync(fullUrl, ct))
                 await stream.CopyToAsync(fs, ct);
 
-            // Verify SHA-256 if provided by manifest
-            if (!string.IsNullOrWhiteSpace(expectedSha256))
+            string? actualHash = null;
+            await using (var checkStream = File.OpenRead(zipPath))
+                actualHash = Convert.ToHexString(await SHA256.HashDataAsync(checkStream, ct)).ToLowerInvariant();
+
+            if (!string.IsNullOrWhiteSpace(expectedSha256) &&
+                !string.Equals(actualHash, expectedSha256.Trim().ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
             {
-                await using var checkStream = File.OpenRead(zipPath);
-                var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(checkStream, ct)).ToLowerInvariant();
-                if (!string.Equals(actualHash, expectedSha256.Trim().ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
-                {
-                    logger.LogWarning("AutoUpdater: SHA-256 mismatch! Expected={Expected}, Actual={Actual}. Aborting update.", expectedSha256, actualHash);
-                    return;
-                }
+                logger.LogWarning("AutoUpdater: SHA-256 mismatch! Expected={Expected}, Actual={Actual}. Aborting update.", expectedSha256, actualHash);
+                return;
             }
 
             var extractDir = Path.Combine(workDir, "extracted");
             if (Directory.Exists(extractDir)) Directory.Delete(extractDir, recursive: true);
             ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
 
-            // Remove any agent-config.json from extracted update so existing machine config is preserved
+            // Preserve existing machine agent-config.json
             var extractedCfg = Path.Combine(extractDir, "agent-config.json");
             if (File.Exists(extractedCfg)) File.Delete(extractedCfg);
+
+            // Persist applied version & sha256 so updated agent reports new version and never update-loops
+            await File.WriteAllTextAsync(Path.Combine(extractDir, "installed-version.txt"), remoteVersionStr.Trim(), ct);
+            if (!string.IsNullOrWhiteSpace(actualHash))
+                await File.WriteAllTextAsync(Path.Combine(extractDir, "installed-sha256.txt"), actualHash, ct);
 
             var installDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -92,25 +137,39 @@ public static class AgentAutoUpdater
                 var scriptPath = Path.Combine(workDir, "apply-update.cmd");
                 var script = $"""
 @echo off
-timeout /t 3 /nobreak >nul
-net stop BTTakipAgent >nul 2>&1
+timeout /t 2 /nobreak >nul
+sc stop BTTakipAgent >nul 2>&1
+timeout /t 4 /nobreak >nul
 xcopy "{extractDir}\*" "{installDir}\" /E /Y /I >nul
-net start BTTakipAgent >nul 2>&1
+sc start BTTakipAgent >nul 2>&1
 """;
                 await File.WriteAllTextAsync(scriptPath, script, ct);
                 Process.Start(new ProcessStartInfo { FileName = "cmd.exe", Arguments = $"/c \"{scriptPath}\"", UseShellExecute = false, CreateNoWindow = true });
             }
-            else
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
                 var scriptPath = Path.Combine(workDir, "apply-update.sh");
-                var restartCmd = RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
-                    ? "launchctl kickstart -k system/com.medicom.bttakip.agent || true"
-                    : "systemctl restart bttakip-agent || true";
                 var script = $"""
 #!/bin/sh
 sleep 3
 cp -rf "{extractDir}/." "{installDir}/"
-{restartCmd}
+chmod +x "{installDir}/Agent.Service"
+xattr -dr com.apple.quarantine "{installDir}" 2>/dev/null || true
+codesign --force --sign - "{installDir}/Agent.Service" 2>/dev/null || true
+launchctl kickstart -k system/com.medicom.bttakip.agent || true
+""";
+                await File.WriteAllTextAsync(scriptPath, script, ct);
+                Process.Start(new ProcessStartInfo { FileName = "/bin/sh", Arguments = $"\"{scriptPath}\"", UseShellExecute = false, CreateNoWindow = true });
+            }
+            else
+            {
+                var scriptPath = Path.Combine(workDir, "apply-update.sh");
+                var script = $"""
+#!/bin/sh
+sleep 3
+cp -rf "{extractDir}/." "{installDir}/"
+chmod +x "{installDir}/Agent.Service"
+systemctl restart bttakip-agent || true
 """;
                 await File.WriteAllTextAsync(scriptPath, script, ct);
                 Process.Start(new ProcessStartInfo { FileName = "/bin/sh", Arguments = $"\"{scriptPath}\"", UseShellExecute = false, CreateNoWindow = true });

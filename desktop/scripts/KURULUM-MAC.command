@@ -66,6 +66,13 @@ chmod 644 "$PLIST_PATH"
 
 echo "[4/4] Servis baslatiliyor..."
 launchctl bootstrap system "$PLIST_PATH" 2>/dev/null || launchctl load -w "$PLIST_PATH"
+sleep 4
+if [ -f "$INSTALL_DIR/agent.log" ]; then
+  echo ""
+  echo "--- Ajan Baglanti Gunlugu ($INSTALL_DIR/agent.log) ---"
+  tail -n 8 "$INSTALL_DIR/agent.log"
+  echo "------------------------------------------------------"
+fi
 
 echo ""
 echo "================================================================"

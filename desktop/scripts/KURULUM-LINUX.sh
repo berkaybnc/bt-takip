@@ -52,6 +52,13 @@ EOF
 echo "[4/4] Servis etkinlestiriliyor ve baslatiliyor..."
 systemctl daemon-reload
 systemctl enable --now "$SERVICE_NAME"
+sleep 4
+if [ -f "$INSTALL_DIR/agent.log" ]; then
+  echo ""
+  echo "--- Ajan Baglanti Gunlugu ($INSTALL_DIR/agent.log) ---"
+  tail -n 8 "$INSTALL_DIR/agent.log"
+  echo "------------------------------------------------------"
+fi
 
 echo ""
 echo "================================================================"

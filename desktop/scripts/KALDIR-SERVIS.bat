@@ -4,13 +4,14 @@ title BT Takip Servisini Kaldir
 
 net session >nul 2>&1
 if %errorLevel% neq 0 (
-    echo [HATA] Bu dosyayi sag tiklayip "Yonetici olarak calistir" ile acin.
-    pause
-    exit /b 1
+    echo Yonetici izni isteniyor...
+    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+    exit /b 0
 )
 
 sc stop "BTTakipAgent" >nul 2>&1
-timeout /t 2 /nobreak >nul
+timeout /t 3 /nobreak >nul
 sc delete "BTTakipAgent" >nul 2>&1
-echo BT Takip Arka Plan Servisi kaldirildi.
+if exist "C:\ProgramData\Medicom\BT-Takip-Agent" rmdir /S /Q "C:\ProgramData\Medicom\BT-Takip-Agent"
+echo BT Takip Arka Plan Servisi ve kurulum klasoru tamamen kaldirildi.
 pause

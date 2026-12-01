@@ -16,6 +16,7 @@ public partial class MainWindow : Window
 {
     private readonly SystemInventoryCollector _collector = new();
     private readonly AdvancedMonitoringCollector _monitoringCollector;
+    private readonly RansomwareWatchService _ransomwareWatcher = new();
     private readonly ScreenCaptureService _screenCapture = new();
     private readonly RemoteInputService _remoteInput;
     private readonly FileTransferService _fileTransfer = new();
@@ -145,10 +146,27 @@ public partial class MainWindow : Window
                 .WithUrl($"{serverUrl}/hubs/agent")
                 .WithAutomaticReconnect()
                 .Build();
+            _hub.ServerTimeout = TimeSpan.FromMinutes(2);
+            _hub.KeepAliveInterval = TimeSpan.FromSeconds(15);
+            _hub.Reconnected += async _ =>
+            {
+                try
+                {
+                    var reinv = await Task.Run(() => _collector.CollectInventory(token));
+                    await _hub.InvokeAsync("RegisterAgent", reinv);
+                }
+                catch { }
+            };
 
-            RegisterHubHandlers(token);
+            RegisterHubHandlers(token, serverUrl);
 
             await _hub.StartAsync();
+
+            _ransomwareWatcher.Start(_collector.DeviceId, Environment.MachineName, async alert =>
+            {
+                if (_hub?.State == HubConnectionState.Connected)
+                    await _hub.InvokeAsync("ReportRansomwareAlert", alert);
+            });
 
             var inventory = await Task.Run(() => _collector.CollectInventory(token));
             ApplyLocalInventory(inventory);
@@ -169,16 +187,47 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RegisterHubHandlers(string token)
+    private void RegisterHubHandlers(string token, string serverUrl)
     {
         if (_hub is null) return;
 
         _hub.On("RequestInventoryRefresh", async () =>
         {
-            var inv = _collector.CollectInventory(token);
+            var inv = await Task.Run(() => _collector.CollectInventory(token));
             if (_hub.State == HubConnectionState.Connected)
                 await _hub.InvokeAsync("SendInventory", inv);
-            Dispatcher.UIThread.Post(() => RenderLocalInventory());
+            Dispatcher.UIThread.Post(() => ApplyLocalInventory(inv));
+        });
+
+        _hub.On<SoftwareDeploymentCommandDto>("DeploySoftwarePackage", async cmd =>
+        {
+            Dispatcher.UIThread.Post(() => SetFooter($"Yazılım dağıtımı başlatıldı: {cmd.PackageName}"));
+            var (ok, exitCode, output) = await AgentCommandRunner.ExecuteSoftwareDeploymentAsync(cmd, CancellationToken.None);
+            if (_hub.State == HubConnectionState.Connected)
+                await _hub.InvokeAsync("ReportDeploymentResult", cmd.DeploymentId, _collector.DeviceId, ok, exitCode, output);
+            Dispatcher.UIThread.Post(() => SetFooter($"Yazılım dağıtımı {(ok ? "tamamlandı" : "başarısız")}: {cmd.PackageName}"));
+        });
+
+        _hub.On<string, string>("RunWindowsUpdateOperation", async (opId, opType) =>
+        {
+            Dispatcher.UIThread.Post(() => SetFooter($"Windows Update işlemi: {opType}"));
+            var (ok, details) = await AgentCommandRunner.ExecuteWindowsUpdateOperationAsync(opType, CancellationToken.None);
+            if (_hub.State == HubConnectionState.Connected)
+            {
+                var adv = await Task.Run(() => _monitoringCollector.CollectSnapshot());
+                await _hub.InvokeAsync("SendAdvancedMonitoring", adv);
+                await _hub.InvokeAsync("ReportUpdateOperationResult", opId, _collector.DeviceId, ok, details);
+            }
+            Dispatcher.UIThread.Post(() => SetFooter($"Windows Update tamamlandı: {details}"));
+        });
+
+        _hub.On("RunSpeedTest", async () =>
+        {
+            Dispatcher.UIThread.Post(() => SetFooter("İnternet hız testi ölçülüyor..."));
+            var (down, up, ping) = await AgentCommandRunner.ExecuteSpeedTestAsync(serverUrl, CancellationToken.None);
+            if (_hub.State == HubConnectionState.Connected)
+                await _hub.InvokeAsync("ReportSpeedTestResult", _collector.DeviceId, down, up, ping);
+            Dispatcher.UIThread.Post(() => SetFooter($"Hız testi: ↓ {down} Mbps / ↑ {up} Mbps ({ping} ms)"));
         });
 
         _hub.On<RemoteSessionRequestDto>("StartRemoteSession", req =>
