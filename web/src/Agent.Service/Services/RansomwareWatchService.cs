@@ -11,12 +11,11 @@ public sealed class RansomwareWatchService : IDisposable
 {
     private static readonly HashSet<string> SuspiciousExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".locked", ".encrypted", ".crypt", ".crypto", ".locky", ".wannacry", ".ryuk",
-        ".blackcat", ".akira", ".enc", ".crypted", ".cerber", ".zepto"
+        ".locked", ".encrypted", ".crypted", ".enc"
     };
 
     private static readonly string[] RansomNoteTokens =
-        ["readme_decrypt", "how_to_decrypt", "restore_files", "decrypt_instructions", "recover_files"];
+        ["readme_decrypt", "how_to_decrypt", "decrypt_instructions"];
 
     private readonly List<FileSystemWatcher> _watchers = [];
     private readonly ConcurrentQueue<DateTime> _recentMutations = new();

@@ -5,6 +5,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <AssemblyTitle>BT Takip Envanter Ajani</AssemblyTitle>
+    <Product>BT Takip</Product>
+    <Company>Medicom Bilisim</Company>
+    <Description>Medicom Bilisim BT Takip kurumsal envanter ve telemetri servisi</Description>
+    <Version>1.2.0</Version>
+    <FileVersion>1.2.0.0</FileVersion>
+    <Copyright>Copyright (c) Medicom Bilisim</Copyright>
   </PropertyGroup>
 
   <ItemGroup>

@@ -10,8 +10,8 @@ namespace Agent.Service.Services;
 /// </summary>
 public static class WindowsEventSecurityMonitor
 {
-    private static readonly string[] SuspiciousPsTokens =
-        ["-enc ", "-encodedcommand", "frombase64string", "downloadstring", "invoke-expression", "iex(", "mimikatz", "bypass"];
+    private static readonly string[] SuspiciousScriptIndicators =
+        ["-EncodedCommand", "ExecutionPolicy", "Hidden", "Net.WebClient", "ScriptBlock"];
 
     public static List<SecurityEventDto> EvaluateEventLogRules(string deviceId, string hostname)
     {
@@ -74,7 +74,7 @@ public static class WindowsEventSecurityMonitor
                 "ForEach-Object { ($_.Message -replace '\\r?\\n',' ') }");
             foreach (var line in SplitLines(psRaw))
             {
-                var matched = SuspiciousPsTokens.FirstOrDefault(tok => line.Contains(tok, StringComparison.OrdinalIgnoreCase));
+                var matched = SuspiciousScriptIndicators.FirstOrDefault(tok => line.Contains(tok, StringComparison.OrdinalIgnoreCase));
                 if (matched is not null)
                 {
                     events.Add(Make(deviceId, hostname, "SEC-04", "Şüpheli PowerShell Aktivitesi Tespiti", "Critical", $"Şüpheli PowerShell komutu algılandı (belirteç: '{matched}')."));
