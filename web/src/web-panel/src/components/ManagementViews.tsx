@@ -30,6 +30,7 @@ export function AgentsListView({
   onSelectAgent,
   onRemoteConnect,
   onRefreshInventory,
+  onDeleteDevice,
   onOpenInstaller
 }: {
   devices: DeviceSummary[];
@@ -37,6 +38,7 @@ export function AgentsListView({
   onSelectAgent: (d: DeviceSummary) => void;
   onRemoteConnect: (remoteId: string, hostname: string) => void;
   onRefreshInventory: (deviceId: string) => void;
+  onDeleteDevice?: (deviceId: string, hostname: string) => void;
   onOpenInstaller?: () => void;
 }) {
   const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline" | "critical">("all");
@@ -348,6 +350,16 @@ export function AgentsListView({
                         <button onClick={() => onRefreshInventory(d.deviceId)} className="btn-dark" style={{ padding: "4px 7px", fontSize: 11.5 }} title="Envanteri Yenile">
                           ↻
                         </button>
+                        {onDeleteDevice && (
+                          <button
+                            onClick={() => onDeleteDevice(d.deviceId, d.hostname)}
+                            className="btn-dark"
+                            style={{ padding: "4px 8px", fontSize: 11.5, color: "#f87171", borderColor: "rgba(239,68,68,0.35)" }}
+                            title="Cihazı Sil"
+                          >
+                            🗑 Sil
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

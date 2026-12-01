@@ -478,6 +478,11 @@ export default function ControlPanelPage() {
               onSelectAgent={openAgentDetail}
               onRemoteConnect={triggerRemoteConnect}
               onRefreshInventory={triggerInventoryRefresh}
+              onDeleteDevice={async (deviceId, hostname) => {
+                if (!confirm(`"${hostname}" cihazını listeden silmek istediğinize emin misiniz?`)) return;
+                const r = await authFetch(`${API_BASE}/api/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
+                if (r.ok) await loadAll();
+              }}
               onOpenInstaller={() => setShowDownloadModal(true)}
             />
           )}

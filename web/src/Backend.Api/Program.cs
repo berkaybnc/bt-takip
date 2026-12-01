@@ -78,6 +78,15 @@ app.UseCors();
         File.WriteAllText(resetMarker, DateTime.UtcNow.ToString("O"));
         app.Logger.LogWarning("One-time full factory reset applied: all devices, organizations, and non-root users cleared; only SuperAdmin remains.");
     }
+
+    // Prune any orphaned devices whose CustomerToken no longer belongs to an active organization
+    var tenantSvcPrune = app.Services.GetRequiredService<TenantLicenseService>();
+    var devStorePrune = app.Services.GetRequiredService<DeviceStore>();
+    foreach (var dev in devStorePrune.GetDeviceSummaries())
+    {
+        if (string.IsNullOrWhiteSpace(dev.CustomerToken) || tenantSvcPrune.FindByToken(dev.CustomerToken) is null)
+            devStorePrune.DeleteDevice(dev.DeviceId);
+    }
 }
 
 // Ensure every non-root user has their own Customer Organization & CustomerToken so
