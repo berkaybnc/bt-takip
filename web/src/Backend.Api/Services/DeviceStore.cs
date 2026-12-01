@@ -334,6 +334,9 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         PersistentStoreHelper.Save(TicketsFileName, new List<TicketDto>());
     }
 
+    public DeviceRecord? GetDeviceRecord(string deviceId) =>
+        _devices.TryGetValue(deviceId, out var rec) ? rec : null;
+
     public string? GetOnlineConnectionId(string deviceId) =>
         _devices.TryGetValue(deviceId, out var rec) && rec.IsOnline && !string.IsNullOrWhiteSpace(rec.ConnectionId)
             ? rec.ConnectionId

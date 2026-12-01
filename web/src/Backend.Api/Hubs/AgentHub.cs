@@ -7,6 +7,7 @@ namespace Backend.Api.Hubs;
 
 public sealed class AgentHub(
     DeviceStore store,
+    TenantLicenseService tenants,
     RemoteSessionManager sessions,
     GeoLocationService geo,
     SystemModuleService sysMod,
@@ -14,6 +15,9 @@ public sealed class AgentHub(
     EnterpriseSecurityService security,
     ILogger<AgentHub> logger) : Hub<IAgentClient>, IAgentHubServer
 {
+    private bool IsValidOrganizationToken(string? customerToken) =>
+        !string.IsNullOrWhiteSpace(customerToken) && tenants.FindByToken(customerToken.Trim()) is not null;
+
     private void TriggerLocationResolve(string deviceId)
     {
         var ip = GeoLocationService.ExtractClientIp(Context.GetHttpContext());
@@ -33,6 +37,13 @@ public sealed class AgentHub(
 
     public Task RegisterAgent(HardwareInventoryDto inventory)
     {
+        if (!IsValidOrganizationToken(inventory.CustomerToken))
+        {
+            logger.LogWarning("Rejected RegisterAgent for {Hostname} ({DeviceId}): invalid or revoked CustomerToken.",
+                inventory.Hostname, inventory.DeviceId);
+            return Task.CompletedTask;
+        }
+
         store.UpsertInventory(Context.ConnectionId, inventory);
         TriggerLocationResolve(inventory.DeviceId);
         logger.LogInformation("Agent registered: {Hostname} ({DeviceId}) RemoteId={RemoteId}",
@@ -42,6 +53,10 @@ public sealed class AgentHub(
 
     public Task SendTelemetry(TelemetrySnapshotDto telemetry)
     {
+        var existing = store.GetDeviceRecord(telemetry.DeviceId);
+        if (existing is null || !IsValidOrganizationToken(existing.CustomerToken))
+            return Task.CompletedTask;
+
         store.UpdateTelemetry(Context.ConnectionId, telemetry);
         TriggerLocationResolve(telemetry.DeviceId);
         return Task.CompletedTask;
@@ -49,6 +64,9 @@ public sealed class AgentHub(
 
     public Task SendInventory(HardwareInventoryDto inventory)
     {
+        if (!IsValidOrganizationToken(inventory.CustomerToken))
+            return Task.CompletedTask;
+
         store.UpsertInventory(Context.ConnectionId, inventory);
         logger.LogInformation("Inventory updated: {Hostname} ({SoftwareCount} software)",
             inventory.Hostname, inventory.InstalledSoftware.Count);
@@ -57,6 +75,10 @@ public sealed class AgentHub(
 
     public Task SendAdvancedMonitoring(AdvancedMonitoringSnapshotDto snapshot)
     {
+        var existing = store.GetDeviceRecord(snapshot.DeviceId);
+        if (existing is null || !IsValidOrganizationToken(existing.CustomerToken))
+            return Task.CompletedTask;
+
         store.UpdateAdvancedMonitoring(Context.ConnectionId, snapshot);
         logger.LogInformation("Monitoring snapshot received: {Hostname} ({Processes} procs, {SecEvents} security events)",
             snapshot.Hostname, snapshot.TopProcesses.Count, snapshot.SecurityEvents.Count);
