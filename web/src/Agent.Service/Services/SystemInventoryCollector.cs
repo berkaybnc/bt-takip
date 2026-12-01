@@ -1,0 +1,670 @@
+using System.Diagnostics;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Shared.Contracts.Models;
+
+namespace Agent.Service.Services;
+
+public sealed class SystemInventoryCollector
+{
+    private readonly string _deviceId;
+    private readonly string _remoteId;
+    private string _cachedAntivirus = "Bilinmiyor";
+    private string _cachedFirewall = "Bilinmiyor";
+    private DateTime _lastSecurityCheckUtc = DateTime.MinValue;
+
+    public SystemInventoryCollector()
+    {
+        var stableId = GetStableMachineIdentity();
+        var seed = $"{Environment.MachineName}-{stableId}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
+        _deviceId = Convert.ToHexString(hash)[..16].ToLowerInvariant();
+
+        var rustDeskId = DetectRustDeskId();
+        if (!string.IsNullOrWhiteSpace(rustDeskId))
+        {
+            _remoteId = rustDeskId;
+        }
+        else
+        {
+            var numeric = BitConverter.ToUInt32(hash, 0) % 900_000_000 + 100_000_000;
+            var raw = numeric.ToString("D9");
+            _remoteId = $"{raw[..3]} {raw[3..6]} {raw[6..9]}";
+        }
+    }
+
+    private static string GetStableMachineIdentity()
+    {
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var regOut = RunShellCommand("reg", @"query HKLM\SOFTWARE\Microsoft\Cryptography /v MachineGuid");
+                foreach (var line in regOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (line.Contains("MachineGuid", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 3 && parts[^1].Length >= 16)
+                            return parts[^1].Trim();
+                    }
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                var ioOut = RunShellCommand("ioreg", "-rd1 -c IOPlatformExpertDevice");
+                foreach (var line in ioOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (line.Contains("IOPlatformUUID", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var lastQuote = line.LastIndexOf('"');
+                        var prevQuote = lastQuote > 0 ? line.LastIndexOf('"', lastQuote - 1) : -1;
+                        if (prevQuote >= 0 && lastQuote > prevQuote)
+                            return line[(prevQuote + 1)..lastQuote].Trim();
+                    }
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                foreach (var p in new[] { "/etc/machine-id", "/var/lib/dbus/machine-id" })
+                {
+                    if (File.Exists(p))
+                    {
+                        var id = File.ReadAllText(p).Trim();
+                        if (!string.IsNullOrWhiteSpace(id)) return id;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        return Environment.MachineName;
+    }
+
+    private static string? DetectRustDeskId()
+    {
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var exePaths = new[]
+                {
+                    @"C:\Program Files\RustDesk\rustdesk.exe",
+                    @"C:\Program Files (x86)\RustDesk\rustdesk.exe"
+                };
+                foreach (var exe in exePaths)
+                {
+                    if (File.Exists(exe))
+                    {
+                        var id = RunShellCommand(exe, "--get-id").Trim();
+                        if (id.Length >= 6 && id.All(char.IsDigit)) return id;
+                    }
+                }
+
+                var tomlPaths = new[]
+                {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RustDesk", "config", "RustDesk.toml"),
+                    @"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml"
+                };
+                foreach (var toml in tomlPaths)
+                {
+                    var id = ParseRustDeskTomlId(toml);
+                    if (!string.IsNullOrWhiteSpace(id)) return id;
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                var macExe = "/Applications/RustDesk.app/Contents/MacOS/RustDesk";
+                if (File.Exists(macExe))
+                {
+                    var id = RunShellCommand(macExe, "--get-id").Trim();
+                    if (id.Length >= 6 && id.All(char.IsDigit)) return id;
+                }
+                var macToml = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Preferences", "com.carriez.RustDesk", "RustDesk.toml");
+                var parsed = ParseRustDeskTomlId(macToml);
+                if (!string.IsNullOrWhiteSpace(parsed)) return parsed;
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                var id = RunShellCommand("rustdesk", "--get-id").Trim();
+                if (id.Length >= 6 && id.All(char.IsDigit)) return id;
+                var linToml = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "rustdesk", "RustDesk.toml");
+                var parsed = ParseRustDeskTomlId(linToml);
+                if (!string.IsNullOrWhiteSpace(parsed)) return parsed;
+            }
+        }
+        catch
+        {
+            // Fallback to generated ID if RustDesk is not installed
+        }
+
+        return null;
+    }
+
+    private static string? ParseRustDeskTomlId(string path)
+    {
+        if (!File.Exists(path)) return null;
+        foreach (var line in File.ReadLines(path))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("id", StringComparison.OrdinalIgnoreCase) && trimmed.Contains('='))
+            {
+                var val = trimmed.Split('=', 2)[1].Trim().Trim('\'', '"');
+                if (val.Length >= 6 && val.All(char.IsDigit)) return val;
+            }
+        }
+        return null;
+    }
+
+    public string DeviceId => _deviceId;
+    public string RemoteId => _remoteId;
+
+    public HardwareInventoryDto CollectInventory(string customerToken)
+    {
+        var disks = CollectDisks();
+        var networks = CollectNetworkInterfaces();
+        var software = CollectInstalledSoftware();
+
+        return new HardwareInventoryDto
+        {
+            DeviceId = _deviceId,
+            RemoteId = _remoteId,
+            Hostname = Environment.MachineName,
+            OsName = GetOsFriendlyName(),
+            OsVersion = RuntimeInformation.OSDescription,
+            OsProductKey = GetOsProductKey(),
+            Architecture = RuntimeInformation.OSArchitecture.ToString(),
+            CpuModel = GetCpuModel(),
+            CpuCores = Environment.ProcessorCount,
+            TotalRamMb = GetTotalRamMb(),
+            Manufacturer = GetManufacturer(),
+            Model = GetHardwareModel(),
+            SerialNumber = GetSerialNumber(),
+            BiosVersion = GetBiosVersion(),
+            GpuModel = GetGpuModel(),
+            VirtualizationType = GetVirtualizationType(),
+            DomainName = Environment.UserDomainName,
+            ActiveUser = Environment.UserName,
+            AgentVersion = AgentAutoUpdater.CurrentVersion,
+            CustomerToken = customerToken,
+            Disks = disks,
+            NetworkInterfaces = networks,
+            InstalledSoftware = software,
+            CollectedAtUtc = DateTime.UtcNow
+        };
+    }
+
+    public TelemetrySnapshotDto CollectTelemetry()
+    {
+        var disks = CollectDisks();
+        var avgDiskUsed = disks.Count > 0 ? Math.Round(disks.Average(d => d.UsedPercent), 1) : 0;
+        var totalRamMb = GetTotalRamMb();
+        var usedRamMb = GetUsedRamMb(totalRamMb);
+        var ramPct = totalRamMb > 0 ? Math.Round((double)usedRamMb / totalRamMb * 100.0, 1) : 0;
+
+        var openPorts = new List<int>();
+        try
+        {
+            openPorts = IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .Select(ep => ep.Port)
+                .Distinct()
+                .OrderBy(p => p)
+                .Take(25)
+                .ToList();
+        }
+        catch
+        {
+            // Ignore permission-restricted port inspection
+        }
+
+        if ((DateTime.UtcNow - _lastSecurityCheckUtc).TotalMinutes >= 5)
+        {
+            _cachedAntivirus = DetectAntivirusStatus();
+            _cachedFirewall = DetectFirewallStatus();
+            _lastSecurityCheckUtc = DateTime.UtcNow;
+        }
+
+        return new TelemetrySnapshotDto
+        {
+            DeviceId = _deviceId,
+            RemoteId = _remoteId,
+            Hostname = Environment.MachineName,
+            CpuUsagePercent = GetCpuUsagePercent(),
+            RamUsagePercent = ramPct,
+            RamUsedMb = usedRamMb,
+            RamTotalMb = totalRamMb,
+            DiskUsagePercent = avgDiskUsed,
+            UptimeSeconds = Environment.TickCount64 / 1000,
+            ActiveUser = Environment.UserName,
+            AntivirusStatus = _cachedAntivirus,
+            FirewallStatus = _cachedFirewall,
+            OpenPorts = openPorts,
+            TimestampUtc = DateTime.UtcNow
+        };
+    }
+
+    private static List<DiskInfoDto> CollectDisks()
+    {
+        var result = new List<DiskInfoDto>();
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (!drive.IsReady || drive.DriveType != DriveType.Fixed || drive.TotalSize <= 0)
+                    continue;
+
+                result.Add(new DiskInfoDto
+                {
+                    Name = drive.Name,
+                    FileSystem = drive.DriveFormat,
+                    TotalGb = Math.Round(drive.TotalSize / 1_073_741_824.0, 1),
+                    FreeGb = Math.Round(drive.AvailableFreeSpace / 1_073_741_824.0, 1)
+                });
+            }
+            catch
+            {
+                // Skip inaccessible mounts
+            }
+        }
+        return result;
+    }
+
+    private static List<NetworkInterfaceDto> CollectNetworkInterfaces()
+    {
+        var list = new List<NetworkInterfaceDto>();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                    continue;
+
+                var ipProps = nic.GetIPProperties();
+                var ip = ipProps.UnicastAddresses
+                    .FirstOrDefault(a => a.Address.AddressFamily == AddressFamily.InterNetwork)?
+                    .Address.ToString() ?? string.Empty;
+
+                if (string.IsNullOrWhiteSpace(ip))
+                    continue;
+
+                var gateway = ipProps.GatewayAddresses
+                    .FirstOrDefault(g => g.Address.AddressFamily == AddressFamily.InterNetwork)?
+                    .Address.ToString() ?? "-";
+
+                var dns = string.Join(", ", ipProps.DnsAddresses
+                    .Where(d => d.AddressFamily == AddressFamily.InterNetwork)
+                    .Select(d => d.ToString())
+                    .Take(2));
+
+                var stats = nic.GetIPv4Statistics();
+
+                list.Add(new NetworkInterfaceDto
+                {
+                    Name = nic.Name,
+                    IpAddress = ip,
+                    MacAddress = BitConverter.ToString(nic.GetPhysicalAddress().GetAddressBytes()),
+                    Status = nic.OperationalStatus.ToString(),
+                    GatewayIp = gateway,
+                    DnsServers = string.IsNullOrWhiteSpace(dns) ? "-" : dns,
+                    LinkSpeedMbps = nic.Speed > 0 ? nic.Speed / 1_000_000 : 0,
+                    BytesSentMb = Math.Round(stats.BytesSent / (1024.0 * 1024.0), 1),
+                    BytesReceivedMb = Math.Round(stats.BytesReceived / (1024.0 * 1024.0), 1)
+                });
+            }
+        }
+        catch
+        {
+            // Ignore NIC enumeration errors
+        }
+        return list
+            .OrderByDescending(n => n.Status == "Up" && !n.IpAddress.StartsWith("169.254."))
+            .ThenByDescending(n => n.Status == "Up")
+            .ToList();
+    }
+
+    private static List<InstalledSoftwareDto> CollectInstalledSoftware()
+    {
+        var software = new List<InstalledSoftwareDto>();
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX) && Directory.Exists("/Applications"))
+            {
+                foreach (var appDir in Directory.GetDirectories("/Applications", "*.app").OrderBy(x => x).Take(60))
+                {
+                    software.Add(new InstalledSoftwareDto
+                    {
+                        Name = Path.GetFileNameWithoutExtension(appDir),
+                        Version = "macOS App",
+                        Publisher = "Installed Application"
+                    });
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                if (Directory.Exists(programFiles))
+                {
+                    foreach (var dir in Directory.GetDirectories(programFiles).OrderBy(x => x).Take(60))
+                    {
+                        software.Add(new InstalledSoftwareDto
+                        {
+                            Name = Path.GetFileName(dir),
+                            Version = "Installed",
+                            Publisher = "Program Files"
+                        });
+                    }
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                var output = RunShellCommand("dpkg-query", "-W -f=${Package}|${Version}\\n");
+                foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(60))
+                {
+                    var parts = line.Split('|');
+                    software.Add(new InstalledSoftwareDto
+                    {
+                        Name = parts[0],
+                        Version = parts.Length > 1 ? parts[1] : "-",
+                        Publisher = "dpkg"
+                    });
+                }
+            }
+        }
+        catch
+        {
+            // Keep inventory resilient if software scan is restricted
+        }
+
+        return software;
+    }
+
+    private static string GetPrimaryMacAddress()
+    {
+        try
+        {
+            var nic = NetworkInterface.GetAllNetworkInterfaces()
+                .FirstOrDefault(n => n.OperationalStatus == OperationalStatus.Up &&
+                                     n.NetworkInterfaceType != NetworkInterfaceType.Loopback);
+            if (nic is not null)
+                return BitConverter.ToString(nic.GetPhysicalAddress().GetAddressBytes());
+        }
+        catch
+        {
+            // Fallback
+        }
+        return "00-00-00-00-00-00";
+    }
+
+    private static string GetOsProductKey()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var key = RunShellCommand("powershell",
+                "-NoProfile -Command \"$k = (Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey; if (-not $k) { $k = (Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform' -Name BackupProductKeyDefault -ErrorAction SilentlyContinue).BackupProductKeyDefault }; $k\"").Trim();
+            return string.IsNullOrWhiteSpace(key) ? "Tespit Edilemedi" : key;
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            return "Ürün anahtarı yok (macOS)";
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            return "Ürün anahtarı yok (Linux)";
+
+        return "-";
+    }
+
+    private static string GetOsFriendlyName()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "Windows";
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return "macOS";
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return "Linux";
+        return "Unknown OS";
+    }
+
+    private static string GetManufacturer()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return "Apple Inc.";
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var v = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_ComputerSystem).Manufacturer\"").Trim();
+            if (!string.IsNullOrWhiteSpace(v)) return v;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/sys/class/dmi/id/sys_vendor"))
+        {
+            return File.ReadAllText("/sys/class/dmi/id/sys_vendor").Trim();
+        }
+        return "Bilinmiyor";
+    }
+
+    private static string GetHardwareModel()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var m = RunShellCommand("sysctl", "-n hw.model").Trim();
+            if (!string.IsNullOrWhiteSpace(m)) return m;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var m = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_ComputerSystem).Model\"").Trim();
+            if (!string.IsNullOrWhiteSpace(m)) return m;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/sys/class/dmi/id/product_name"))
+        {
+            return File.ReadAllText("/sys/class/dmi/id/product_name").Trim();
+        }
+        return "Bilinmiyor";
+    }
+
+    private static string GetSerialNumber()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var raw = RunShellCommand("ioreg", "-rd1 -c IOPlatformExpertDevice");
+            var line = raw.Split('\n').FirstOrDefault(l => l.Contains("IOPlatformSerialNumber"));
+            if (line is not null)
+            {
+                var parts = line.Split('"');
+                if (parts.Length >= 4) return parts[3].Trim();
+            }
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var s = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_BIOS).SerialNumber\"").Trim();
+            if (!string.IsNullOrWhiteSpace(s)) return s;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/sys/class/dmi/id/product_serial"))
+        {
+            return File.ReadAllText("/sys/class/dmi/id/product_serial").Trim();
+        }
+        return "-";
+    }
+
+    private static string GetBiosVersion()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var b = RunShellCommand("sysctl", "-n kern.osversion").Trim();
+            return string.IsNullOrWhiteSpace(b) ? "Apple EFI" : $"EFI / Build {b}";
+        }
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var b = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion\"").Trim();
+            if (!string.IsNullOrWhiteSpace(b)) return b;
+        }
+        return "-";
+    }
+
+    private static string GetGpuModel()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var raw = RunShellCommand("system_profiler", "SPDisplaysDataType");
+            var line = raw.Split('\n').FirstOrDefault(l => l.Contains("Chipset Model:"));
+            if (line is not null && line.Contains(':')) return line.Split(':')[1].Trim();
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var g = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_VideoController | Select-Object -First 1).Name\"").Trim();
+            if (!string.IsNullOrWhiteSpace(g)) return g;
+        }
+        return "Bilinmiyor";
+    }
+
+    private static string GetVirtualizationType()
+    {
+        var model = GetHardwareModel();
+        if (model.Contains("VMware", StringComparison.OrdinalIgnoreCase)) return "Sanal (VMware)";
+        if (model.Contains("VirtualBox", StringComparison.OrdinalIgnoreCase)) return "Sanal (VirtualBox)";
+        if (model.Contains("Virtual", StringComparison.OrdinalIgnoreCase)) return "Sanal Makine";
+        return "Fiziksel";
+    }
+
+    private static string GetCpuModel()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var brand = RunShellCommand("sysctl", "-n machdep.cpu.brand_string").Trim();
+            if (!string.IsNullOrWhiteSpace(brand)) return brand;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/proc/cpuinfo"))
+        {
+            var modelLine = File.ReadLines("/proc/cpuinfo")
+                .FirstOrDefault(l => l.StartsWith("model name", StringComparison.OrdinalIgnoreCase));
+            if (modelLine is not null && modelLine.Contains(':'))
+                return modelLine.Split(':')[1].Trim();
+        }
+
+        return Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER")
+               ?? $"{RuntimeInformation.ProcessArchitecture} CPU ({Environment.ProcessorCount} cores)";
+    }
+
+    private static long GetTotalRamMb()
+    {
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                var raw = RunShellCommand("sysctl", "-n hw.memsize").Trim();
+                if (long.TryParse(raw, out var bytes) && bytes > 0)
+                    return bytes / (1024 * 1024);
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/proc/meminfo"))
+            {
+                var line = File.ReadLines("/proc/meminfo").FirstOrDefault(l => l.StartsWith("MemTotal:"));
+                if (line is not null)
+                {
+                    var kbText = line.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1);
+                    if (long.TryParse(kbText, out var kb)) return kb / 1024;
+                }
+            }
+
+            return GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024 * 1024);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static long GetUsedRamMb(long totalRamMb)
+    {
+        if (totalRamMb <= 0) return 0;
+        try
+        {
+            var procMemMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
+            var gcInfo = GC.GetGCMemoryInfo();
+            var loadMb = gcInfo.MemoryLoadBytes / (1024 * 1024);
+            return Math.Clamp(Math.Max(loadMb, procMemMb), 0, totalRamMb);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static double GetCpuUsagePercent()
+    {
+        try
+        {
+            var startTime = DateTime.UtcNow;
+            var startCpu = Process.GetCurrentProcess().TotalProcessorTime;
+            Thread.Sleep(100);
+            var endTime = DateTime.UtcNow;
+            var endCpu = Process.GetCurrentProcess().TotalProcessorTime;
+
+            var cpuUsedMs = (endCpu - startCpu).TotalMilliseconds;
+            var totalMsPassed = (endTime - startTime).TotalMilliseconds;
+            var pct = cpuUsedMs / (Environment.ProcessorCount * totalMsPassed) * 100.0;
+            return Math.Round(Math.Clamp(pct, 0.1, 100.0), 1);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static string DetectAntivirusStatus()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            if (Directory.Exists("/Applications/Bitdefender")) return "Bitdefender";
+            if (Directory.Exists("/Applications/CrowdStrike")) return "CrowdStrike";
+            if (Directory.Exists("/Library/Apple/System/Library/CoreServices/XProtect.bundle")) return "macOS XProtect";
+            return "Tespit Edilemedi";
+        }
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var raw = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Select-Object -First 1).displayName\"").Trim();
+            return string.IsNullOrWhiteSpace(raw) ? "Tespit Edilemedi" : raw;
+        }
+        return "Tespit Edilemedi";
+    }
+
+    private static string DetectFirewallStatus()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var raw = RunShellCommand("/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate").Trim();
+            if (raw.Contains("enabled", StringComparison.OrdinalIgnoreCase)) return "Aktif";
+            if (raw.Contains("disabled", StringComparison.OrdinalIgnoreCase)) return "Kapalı";
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var raw = RunShellCommand("netsh", "advfirewall show allprofiles state");
+            if (raw.Contains("ON", StringComparison.OrdinalIgnoreCase)) return "Aktif";
+            if (raw.Contains("OFF", StringComparison.OrdinalIgnoreCase)) return "Kapalı";
+        }
+        return "Bilinmiyor";
+    }
+
+    private static string RunShellCommand(string fileName, string arguments)
+    {
+        try
+        {
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = fileName,
+                    Arguments = arguments,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+            process.Start();
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(2000);
+            return output;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+}

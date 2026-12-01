@@ -1,21 +1,51 @@
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 
+RUN apt-get update && apt-get install -y --no-install-recommends zip && rm -rf /var/lib/apt/lists/*
+
 COPY src/Shared.Contracts/Shared.Contracts.csproj src/Shared.Contracts/
 COPY src/Backend.Api/Backend.Api.csproj src/Backend.Api/
+COPY src/Agent.Service/Agent.Service.csproj src/Agent.Service/
 RUN dotnet restore src/Backend.Api/Backend.Api.csproj
 
 COPY src/Shared.Contracts/ src/Shared.Contracts/
 COPY src/Backend.Api/ src/Backend.Api/
+COPY src/Agent.Service/ src/Agent.Service/
+COPY agent-scripts/ agent-scripts/
+
 RUN dotnet publish src/Backend.Api/Backend.Api.csproj -c Release -o /app/publish --no-restore
+
+# Automatically build all 4 self-contained Agent Service ZIPs (v1.2.0) during Coolify deploy
+RUN mkdir -p /app/built-releases && \
+    dotnet publish src/Agent.Service/Agent.Service.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o /tmp/agent-win-x64 && \
+    cp agent-scripts/KURULUM-SERVIS.bat agent-scripts/KALDIR-SERVIS.bat /tmp/agent-win-x64/ && \
+    (cd /tmp/agent-win-x64 && zip -rq /app/built-releases/ITPlatform-Agent-win-x64.zip . -x "*.pdb") && \
+    rm -rf /tmp/agent-win-x64 && \
+    dotnet publish src/Agent.Service/Agent.Service.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o /tmp/agent-osx-arm64 && \
+    cp agent-scripts/KURULUM-MAC.command agent-scripts/KALDIR-MAC.command /tmp/agent-osx-arm64/ && \
+    chmod +x /tmp/agent-osx-arm64/Agent.Service /tmp/agent-osx-arm64/KURULUM-MAC.command /tmp/agent-osx-arm64/KALDIR-MAC.command && \
+    (cd /tmp/agent-osx-arm64 && zip -rq /app/built-releases/ITPlatform-Agent-osx-arm64.zip . -x "*.pdb") && \
+    rm -rf /tmp/agent-osx-arm64 && \
+    dotnet publish src/Agent.Service/Agent.Service.csproj -c Release -r osx-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o /tmp/agent-osx-x64 && \
+    cp agent-scripts/KURULUM-MAC.command agent-scripts/KALDIR-MAC.command /tmp/agent-osx-x64/ && \
+    chmod +x /tmp/agent-osx-x64/Agent.Service /tmp/agent-osx-x64/KURULUM-MAC.command /tmp/agent-osx-x64/KALDIR-MAC.command && \
+    (cd /tmp/agent-osx-x64 && zip -rq /app/built-releases/ITPlatform-Agent-osx-x64.zip . -x "*.pdb") && \
+    rm -rf /tmp/agent-osx-x64 && \
+    dotnet publish src/Agent.Service/Agent.Service.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o /tmp/agent-linux-x64 && \
+    cp agent-scripts/KURULUM-LINUX.sh agent-scripts/KALDIR-LINUX.sh /tmp/agent-linux-x64/ && \
+    chmod +x /tmp/agent-linux-x64/Agent.Service /tmp/agent-linux-x64/KURULUM-LINUX.sh /tmp/agent-linux-x64/KALDIR-LINUX.sh && \
+    (cd /tmp/agent-linux-x64 && zip -rq /app/built-releases/ITPlatform-Agent-linux-x64.zip . -x "*.pdb") && \
+    rm -rf /tmp/agent-linux-x64
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
 WORKDIR /app
-RUN mkdir -p /app/releases
+RUN mkdir -p /app/releases /app/built-releases
 COPY --from=build /app/publish .
+COPY --from=build /app/built-releases /app/built-releases
 
 ENV ASPNETCORE_URLS=http://0.0.0.0:5100
 ENV RELEASES_DIR=/app/releases
+ENV AGENT_LATEST_VERSION=1.2.0
 EXPOSE 5100
 
 ENTRYPOINT ["dotnet", "Backend.Api.dll"]

@@ -1706,6 +1706,48 @@ void SaveReleaseMeta(string platformId, string version)
     File.WriteAllText(releaseMetaPath, System.Text.Json.JsonSerializer.Serialize(map, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
 }
 
+// Auto-sync Docker-built Agent ZIPs (/app/built-releases) into persistent /app/releases on startup
+var builtReleasesDir = Environment.GetEnvironmentVariable("BUILT_RELEASES_DIR")
+                       ?? Path.Combine(AppContext.BaseDirectory, "built-releases");
+if (Directory.Exists(builtReleasesDir))
+{
+    var builtVersion = Environment.GetEnvironmentVariable("AGENT_LATEST_VERSION") ?? "1.2.0";
+    var autoPlatforms = new (string Id, string FileName)[]
+    {
+        ("win-x64-agent", "ITPlatform-Agent-win-x64.zip"),
+        ("osx-arm64", "ITPlatform-Agent-osx-arm64.zip"),
+        ("osx-x64", "ITPlatform-Agent-osx-x64.zip"),
+        ("linux-x64", "ITPlatform-Agent-linux-x64.zip")
+    };
+    var existingMeta = LoadReleaseMeta();
+    foreach (var (pid, fname) in autoPlatforms)
+    {
+        var srcPath = Path.Combine(builtReleasesDir, fname);
+        var dstPath = Path.Combine(releasesDir, fname);
+        if (!File.Exists(srcPath)) continue;
+
+        var needsCopy = !File.Exists(dstPath);
+        if (!needsCopy)
+        {
+            if (!existingMeta.TryGetValue(pid, out var curMeta))
+            {
+                needsCopy = true; // Old pre-metadata v1.0.0 file -> upgrade automatically!
+            }
+            else if (Version.TryParse(builtVersion, out var bv) && Version.TryParse(curMeta.Version, out var cv) && bv > cv)
+            {
+                needsCopy = true;
+            }
+        }
+
+        if (needsCopy)
+        {
+            File.Copy(srcPath, dstPath, overwrite: true);
+            SaveReleaseMeta(pid, builtVersion);
+            Console.WriteLine($"[AutoRelease] Synced {fname} (v{builtVersion}) into {releasesDir}");
+        }
+    }
+}
+
 app.MapGet("/api/downloads/manifest", () =>
 {
     var platforms = new[]
