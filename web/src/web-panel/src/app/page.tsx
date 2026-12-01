@@ -23,10 +23,11 @@ import { ReportsAndBillingView } from "../components/ReportsAndBillingView";
 import { SystemManagementView } from "../components/SystemManagementView";
 import { HelpAndToolsView } from "../components/HelpAndToolsView";
 import { Security2FAModal, FeedbackModal } from "../components/ProfileAndFeedbackModals";
+import { PixvenHeader } from "../components/PixvenHeader";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
 import { LoginView } from "../components/LoginView";
 import { authFetch, getStoredToken, setStoredToken } from "../lib/authFetch";
-import { AppLang, getStoredLang, setStoredLang, trLabel } from "../lib/i18n";
+import { AppLang, getStoredLang, setStoredLang } from "../lib/i18n";
 import {
   AgentsListView,
   OrganizationsAndLicensesView
@@ -268,101 +269,30 @@ export default function ControlPanelPage() {
       />
 
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-        {/* Top Navbar */}
-        <header
-          style={{
-            height: 56,
-            background: "#161618",
-            borderBottom: "1px solid #26262a",
-            padding: "0 22px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            position: "sticky",
-            top: 0,
-            zIndex: 20,
-            gap: 12
+        {/* Top Navbar — 1:1 Pixven Header */}
+        <PixvenHeader
+          user={user}
+          isSuperAdmin={isSuperAdmin}
+          orgs={orgs}
+          companyFilter={companyFilter}
+          onChangeCompanyFilter={setCompanyFilter}
+          searchText={searchText}
+          onChangeSearchText={setSearchText}
+          devices={devices}
+          alerts={alerts}
+          lang={lang}
+          onChangeLang={(next) => {
+            setLang(next);
+            setStoredLang(next);
           }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <input
-              type="text"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Ara... (Ctrl+K)"
-              className="input-dark"
-              style={{ width: 260, padding: "6px 12px" }}
-            />
-
-            {isSuperAdmin ? (
-              <select
-                value={companyFilter}
-                onChange={(e) => setCompanyFilter(e.target.value)}
-                className="input-dark"
-                style={{ padding: "6px 10px", borderColor: "#ea580c" }}
-              >
-                <option value="">🏢 Tüm Firmalar ({orgs.length})</option>
-                {orgs.map((o) => (
-                  <option key={o.id} value={o.customerToken}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span style={{ fontSize: 12, padding: "5px 10px", borderRadius: 7, background: "#27272c", color: "#f97316", fontWeight: 600 }}>
-                🏢 {user.orgName || "Firmanız"}
-              </span>
-            )}
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <button
-              onClick={() => {
-                const next: AppLang = lang === "tr" ? "en" : "tr";
-                setLang(next);
-                setStoredLang(next);
-              }}
-              className="btn-dark"
-              title="Dil / Language"
-              style={{ padding: "6px 9px", fontSize: 11, fontWeight: 700 }}
-            >
-              {lang.toUpperCase()}
-            </button>
-            <button onClick={() => setShowDownloadModal(true)} className="btn-accent">
-              ⬇ {trLabel("Ajan İndir", lang)}
-            </button>
-            <a
-              href={`${API_BASE}/api/reports/devices.csv?${authTokenParam}${companyFilter ? `&customerToken=${encodeURIComponent(companyFilter)}` : ""}`}
-              className="btn-dark"
-              style={{ textDecoration: "none", borderColor: "#2563eb", color: "#60a5fa" }}
-            >
-              ⬇ CSV
-            </a>
-            <button onClick={() => setActiveView("alarms")} className="btn-dark" style={{ position: "relative", padding: "6px 10px" }}>
-              🔔
-              {alerts.length > 0 && (
-                <span style={{ position: "absolute", top: -4, right: -4, background: "#ef4444", color: "#fff", borderRadius: 999, fontSize: 10, padding: "1px 5px", fontWeight: 700 }}>
-                  {alerts.length}
-                </span>
-              )}
-            </button>
-            <div
-              onClick={() => setShow2FAModal(true)}
-              title="Profil & 2FA Güvenlik Ayarları"
-              style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", padding: "3px 6px", borderRadius: 8 }}
-            >
-              <div style={{ width: 30, height: 30, borderRadius: "50%", background: isSuperAdmin ? "#ea580c" : "#2563eb", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 700 }}>
-                {isSuperAdmin ? "SA" : "FY"}
-              </div>
-              <div style={{ fontSize: 12, lineHeight: 1.2 }}>
-                <div style={{ color: "#fafafa", fontWeight: 600 }}>
-                  {user.fullName} {user.twoFactorEnabled ? "🔐" : ""}
-                </div>
-                <div style={{ color: "#71717a", fontSize: 10.5 }}>{isSuperAdmin ? "Süper Admin" : "Firma Yöneticisi"}</div>
-              </div>
-            </div>
-          </div>
-        </header>
+          onSelectView={setActiveView}
+          onSelectDevice={openAgentDetail}
+          onOpenDownload={() => setShowDownloadModal(true)}
+          onOpenFeedback={() => setShowFeedbackModal(true)}
+          onOpenProfile={() => setShow2FAModal(true)}
+          onReload={loadAll}
+          onLogout={handleLogout}
+        />
 
         <main style={{ padding: "18px 24px 40px", flex: 1 }}>
           {planStatus?.overLimit && (
