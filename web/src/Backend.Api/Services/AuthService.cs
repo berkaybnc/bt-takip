@@ -141,6 +141,29 @@ public sealed class AuthService
         }
     }
 
+    public void ResetToSuperAdminOnly()
+    {
+        _usersByEmail.Clear();
+        _invitations.Clear();
+
+        var superEmail = (Environment.GetEnvironmentVariable("SUPERADMIN_EMAIL") ?? "admin@bttakip.local").Trim();
+        var superPassword = Environment.GetEnvironmentVariable("SUPERADMIN_PASSWORD") ?? "Admin123!";
+        RegisterUser(new AuthUserDto
+        {
+            Id = "USR-ROOT",
+            Email = superEmail,
+            FullName = "Sistem Yöneticisi (Süper Admin)",
+            Role = "SuperAdmin",
+            SystemRole = "Tam Erişim",
+            OrgName = "Medicom Bilişim",
+            OrgType = "Sağlayıcı",
+            Status = "Aktif",
+            TwoFactorEnabled = false
+        }, superPassword);
+
+        PersistentStoreHelper.Save(InvitationsFileName, new List<UserInvitationDto>());
+    }
+
     public AuthUserDto RegisterUser(AuthUserDto profile, string plainPassword)
     {
         var stored = new StoredUser

@@ -476,15 +476,32 @@ export function OrganizationModuleView({
                       </td>
                       <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 12, color: "#93c5fd" }}>{o.customerToken}</td>
                       <td style={{ ...tdStyle, textAlign: "right" }}>
-                        <button
-                          onClick={() => {
-                            navigator.clipboard?.writeText(o.customerToken);
-                            notify(`"${o.name}" anahtarı kopyalandı.`);
-                          }}
-                          style={ghostBtn}
-                        >
-                          📋 Anahtarı Kopyala
-                        </button>
+                        <div style={{ display: "inline-flex", gap: 6 }}>
+                          <button
+                            onClick={() => {
+                              navigator.clipboard?.writeText(o.customerToken);
+                              notify(`"${o.name}" anahtarı kopyalandı.`);
+                            }}
+                            style={ghostBtn}
+                          >
+                            📋 Anahtarı Kopyala
+                          </button>
+                          {isSuperAdmin && (
+                            <button
+                              onClick={async () => {
+                                if (!confirm(`"${o.name}" organizasyonunu silmek istediğinize emin misiniz?`)) return;
+                                const r = await authFetch(`${apiBase}/api/organizations/${encodeURIComponent(o.id)}`, { method: "DELETE" });
+                                if (r.ok) {
+                                  onReload();
+                                  notify(`"${o.name}" organizasyonu silindi.`);
+                                }
+                              }}
+                              style={{ ...ghostBtn, color: "#f87171", borderColor: "rgba(239,68,68,0.35)" }}
+                            >
+                              🗑 Sil
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

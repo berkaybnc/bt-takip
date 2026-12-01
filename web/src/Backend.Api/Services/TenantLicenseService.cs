@@ -120,6 +120,23 @@ public sealed class TenantLicenseService
         return true;
     }
 
+    public bool DeleteOrganization(string orgId)
+    {
+        if (!_orgs.TryRemove(orgId, out _)) return false;
+        _parentByChildOrgId.TryRemove(orgId, out _);
+        PersistentStoreHelper.Save(OrgsFileName, _orgs.Values.ToList());
+        PersistentStoreHelper.Save(HierarchyFileName, _parentByChildOrgId.ToDictionary(k => k.Key, v => v.Value));
+        return true;
+    }
+
+    public void ClearAllOrganizations()
+    {
+        _orgs.Clear();
+        _parentByChildOrgId.Clear();
+        PersistentStoreHelper.Save(OrgsFileName, new List<OrganizationDto>());
+        PersistentStoreHelper.Save(HierarchyFileName, new Dictionary<string, string>());
+    }
+
     public OrganizationDto? FindByToken(string customerToken) =>
         _orgs.Values.FirstOrDefault(o => string.Equals(o.CustomerToken, customerToken, StringComparison.Ordinal));
 

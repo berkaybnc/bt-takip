@@ -50,6 +50,30 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 app.UseCors();
 
+// One-time clean reset: remove all non-SuperAdmin users & all organizations, keeping only USR-ROOT SuperAdmin
+{
+    var dataDir = Environment.GetEnvironmentVariable("DATA_DIR") ?? "/app/data";
+    Directory.CreateDirectory(dataDir);
+    var resetMarker = Path.Combine(dataDir, ".reset-orgs-users-v1.done");
+    if (!File.Exists(resetMarker))
+    {
+        var authSvc = app.Services.GetRequiredService<AuthService>();
+        var tenantSvc = app.Services.GetRequiredService<TenantLicenseService>();
+        var devStore = app.Services.GetRequiredService<DeviceStore>();
+
+        tenantSvc.ClearAllOrganizations();
+        authSvc.ResetToSuperAdminOnly();
+        foreach (var d in devStore.GetDeviceSummaries())
+        {
+            if (!string.IsNullOrWhiteSpace(d.CustomerToken))
+                devStore.AssignCompany(d.DeviceId, string.Empty);
+        }
+
+        File.WriteAllText(resetMarker, DateTime.UtcNow.ToString("O"));
+        app.Logger.LogWarning("One-time clean reset applied: all organizations and non-root users cleared; only SuperAdmin remains.");
+    }
+}
+
 // Ensure every non-root user has their own Customer Organization & CustomerToken so
 // logging in with their account automatically binds downloaded agents to their company!
 {
@@ -359,6 +383,14 @@ app.MapDelete("/api/invitations/{id}", (string id, HttpContext ctx, AuthService 
 });
 
 // --- Multi-Tenant Companies (SuperAdmin creates companies + company admin logins) ---
+app.MapDelete("/api/organizations/{id}", (string id, HttpContext ctx, AuthService auth, TenantLicenseService tenants) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)) return Results.Forbid();
+    return tenants.DeleteOrganization(id) ? Results.Ok(new { deleted = true, id }) : Results.NotFound();
+});
+
 app.MapGet("/api/organizations", (HttpContext ctx, AuthService auth, TenantLicenseService tenants) =>
 {
     var (user, effectiveToken) = ResolveScope(ctx, auth);
