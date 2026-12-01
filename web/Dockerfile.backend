@@ -26,14 +26,14 @@ RUN mkdir -p /app/built-releases && \
     cp agent-scripts/KURULUM-SERVIS.bat agent-scripts/KALDIR-SERVIS.bat /tmp/agent-win-x64/ && \
     (cd /tmp/agent-win-x64 && zip -rq /app/built-releases/ITPlatform-Agent-win-x64.zip . -x "*.pdb") && \
     rm -rf /tmp/agent-win-x64 && \
-    dotnet publish src/Agent.Service/Agent.Service.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o /tmp/agent-osx-arm64 && \
+    dotnet publish src/Agent.Service/Agent.Service.csproj -c Release -r osx-arm64 --self-contained false -p:UseAppHost=false -o /tmp/agent-osx-arm64 && \
     cp agent-scripts/KURULUM-MAC.command agent-scripts/KALDIR-MAC.command /tmp/agent-osx-arm64/ && \
-    chmod +x /tmp/agent-osx-arm64/Agent.Service /tmp/agent-osx-arm64/KURULUM-MAC.command /tmp/agent-osx-arm64/KALDIR-MAC.command && \
+    chmod +x /tmp/agent-osx-arm64/KURULUM-MAC.command /tmp/agent-osx-arm64/KALDIR-MAC.command && \
     (cd /tmp/agent-osx-arm64 && zip -rq /app/built-releases/ITPlatform-Agent-osx-arm64.zip . -x "*.pdb") && \
     rm -rf /tmp/agent-osx-arm64 && \
-    dotnet publish src/Agent.Service/Agent.Service.csproj -c Release -r osx-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o /tmp/agent-osx-x64 && \
+    dotnet publish src/Agent.Service/Agent.Service.csproj -c Release -r osx-x64 --self-contained false -p:UseAppHost=false -o /tmp/agent-osx-x64 && \
     cp agent-scripts/KURULUM-MAC.command agent-scripts/KALDIR-MAC.command /tmp/agent-osx-x64/ && \
-    chmod +x /tmp/agent-osx-x64/Agent.Service /tmp/agent-osx-x64/KURULUM-MAC.command /tmp/agent-osx-x64/KALDIR-MAC.command && \
+    chmod +x /tmp/agent-osx-x64/KURULUM-MAC.command /tmp/agent-osx-x64/KALDIR-MAC.command && \
     (cd /tmp/agent-osx-x64 && zip -rq /app/built-releases/ITPlatform-Agent-osx-x64.zip . -x "*.pdb") && \
     rm -rf /tmp/agent-osx-x64 && \
     dotnet publish src/Agent.Service/Agent.Service.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o /tmp/agent-linux-x64 && \
