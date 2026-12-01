@@ -324,6 +324,16 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         return true;
     }
 
+    public void ClearAllDevices()
+    {
+        _devices.Clear();
+        _connectionToDevice.Clear();
+        _tickets.Clear();
+        while (_activityHistory.TryDequeue(out _)) { }
+        PersistDevices(force: true);
+        PersistentStoreHelper.Save(TicketsFileName, new List<TicketDto>());
+    }
+
     public string? GetOnlineConnectionId(string deviceId) =>
         _devices.TryGetValue(deviceId, out var rec) && rec.IsOnline && !string.IsNullOrWhiteSpace(rec.ConnectionId)
             ? rec.ConnectionId

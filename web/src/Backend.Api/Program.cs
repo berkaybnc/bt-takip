@@ -50,27 +50,33 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 app.UseCors();
 
-// One-time clean reset: remove all non-SuperAdmin users & all organizations, keeping only USR-ROOT SuperAdmin
+// One-time full factory reset: remove all devices, organizations, and non-SuperAdmin users, keeping only USR-ROOT SuperAdmin
 {
     var dataDir = Environment.GetEnvironmentVariable("DATA_DIR") ?? "/app/data";
     Directory.CreateDirectory(dataDir);
-    var resetMarker = Path.Combine(dataDir, ".reset-orgs-users-v1.done");
+    var resetMarker = Path.Combine(dataDir, ".reset-full-factory-v2.done");
     if (!File.Exists(resetMarker))
     {
         var authSvc = app.Services.GetRequiredService<AuthService>();
         var tenantSvc = app.Services.GetRequiredService<TenantLicenseService>();
         var devStore = app.Services.GetRequiredService<DeviceStore>();
 
+        devStore.ClearAllDevices();
         tenantSvc.ClearAllOrganizations();
         authSvc.ResetToSuperAdminOnly();
-        foreach (var d in devStore.GetDeviceSummaries())
+
+        foreach (var staleFile in new[] { "speedtests.json", "alert-rules.json", "audit-logs.json" })
         {
-            if (!string.IsNullOrWhiteSpace(d.CustomerToken))
-                devStore.AssignCompany(d.DeviceId, string.Empty);
+            try
+            {
+                var p = Path.Combine(dataDir, staleFile);
+                if (File.Exists(p)) File.Delete(p);
+            }
+            catch { }
         }
 
         File.WriteAllText(resetMarker, DateTime.UtcNow.ToString("O"));
-        app.Logger.LogWarning("One-time clean reset applied: all organizations and non-root users cleared; only SuperAdmin remains.");
+        app.Logger.LogWarning("One-time full factory reset applied: all devices, organizations, and non-root users cleared; only SuperAdmin remains.");
     }
 }
 
