@@ -63,6 +63,7 @@ const EN_MAP: Record<string, string> = {
   "Donanım Garantileri": "Hardware Warranties",
   "Cihaz Kimlik Bilgileri": "Device Credentials",
   "Organizasyon": "Organization",
+  "Firmalar": "Organizations",
   "Kullanıcılar": "Users",
   "Departmanlar": "Departments",
   "Rol Yönetimi": "Role Management",

@@ -621,11 +621,12 @@ export default function ControlPanelPage() {
             />
           )}
 
-          {(activeView === "departments" || activeView === "role-management" || activeView === "trash") && (
+          {(activeView === "organizations" || activeView === "departments" || activeView === "role-management" || activeView === "trash") && (
             <OrganizationModuleView
               apiBase={API_BASE}
               mode={activeView}
               devices={devices}
+              orgs={orgs}
               isSuperAdmin={isSuperAdmin}
               companyFilter={companyFilter}
               onNavigate={setActiveView}

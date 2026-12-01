@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { authFetch } from "../lib/authFetch";
-import { DeviceSummary } from "../types/api";
+import { DeviceSummary, Organization } from "../types/api";
 import { NavView } from "./Sidebar";
 
 interface DepartmentItem {
@@ -117,14 +117,16 @@ export function OrganizationModuleView({
   apiBase,
   mode,
   devices,
+  orgs = [],
   isSuperAdmin,
   companyFilter,
   onNavigate,
   onReload
 }: {
   apiBase: string;
-  mode: "departments" | "role-management" | "trash";
+  mode: "organizations" | "departments" | "role-management" | "trash";
   devices: DeviceSummary[];
+  orgs?: Organization[];
   isSuperAdmin: boolean;
   companyFilter: string;
   onNavigate: (view: NavView) => void;
@@ -135,6 +137,59 @@ export function OrganizationModuleView({
   const notify = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(""), 3200);
+  };
+
+  // --- Organizations (Firmalar) state ---
+  const [orgSearch, setOrgSearch] = useState("");
+  const [showOrgModal, setShowOrgModal] = useState(false);
+  const [newOrgName, setNewOrgName] = useState("");
+  const [newOrgPlan, setNewOrgPlan] = useState("Standard");
+  const [newOrgSeats, setNewOrgSeats] = useState(25);
+  const [newOrgAdminEmail, setNewOrgAdminEmail] = useState("");
+  const [newOrgAdminName, setNewOrgAdminName] = useState("");
+  const [newOrgAdminPwd, setNewOrgAdminPwd] = useState("");
+  const [orgSaving, setOrgSaving] = useState(false);
+
+  const createOrganization = async () => {
+    if (!newOrgName.trim()) return;
+    setOrgSaving(true);
+    try {
+      const hasAdmin = Boolean(newOrgAdminEmail.trim() && newOrgAdminPwd.trim());
+      const res = hasAdmin
+        ? await authFetch(`${apiBase}/api/organizations/with-admin`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              companyName: newOrgName.trim(),
+              planTier: newOrgPlan,
+              maxDevices: newOrgSeats,
+              adminEmail: newOrgAdminEmail.trim(),
+              adminFullName: newOrgAdminName.trim(),
+              adminPassword: newOrgAdminPwd.trim()
+            })
+          })
+        : await authFetch(`${apiBase}/api/organizations`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: newOrgName.trim(),
+              roleType: "Customer",
+              planTier: newOrgPlan,
+              maxDevices: newOrgSeats
+            })
+          });
+      if (res.ok) {
+        setShowOrgModal(false);
+        setNewOrgName("");
+        setNewOrgAdminEmail("");
+        setNewOrgAdminName("");
+        setNewOrgAdminPwd("");
+        onReload();
+        notify("Yeni organizasyon oluşturuldu.");
+      }
+    } finally {
+      setOrgSaving(false);
+    }
   };
 
   // --- Departments state ---
@@ -348,6 +403,147 @@ export function OrganizationModuleView({
       return true;
     });
   }, [trashItems, trashSearch, trashReason, trashRange, trashDate]);
+
+  // =========================================================================
+  // 0. FİRMALAR / ORGANİZASYONLAR
+  // =========================================================================
+  if (mode === "organizations") {
+    const q = orgSearch.trim().toLowerCase();
+    const visibleOrgs = orgs.filter(
+      (o) => !q || o.name.toLowerCase().includes(q) || o.customerToken.toLowerCase().includes(q) || o.planTier.toLowerCase().includes(q)
+    );
+
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {toast && <div style={toastStyle}>{toast}</div>}
+
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: "#fafafa" }}>Organizasyonlar (Firmalar)</h1>
+            <div style={{ fontSize: 13, color: "#a1a1aa", marginTop: 4 }}>
+              Müşteri firmalarını oluşturun, firma kurulum anahtarlarını (CustomerToken) yönetin ve cihaz izolasyonunu takip edin.
+            </div>
+          </div>
+          {isSuperAdmin && (
+            <button onClick={() => setShowOrgModal(true)} style={primaryBtn}>
+              + Yeni Organizasyon Ekle
+            </button>
+          )}
+        </div>
+
+        <input
+          value={orgSearch}
+          onChange={(e) => setOrgSearch(e.target.value)}
+          placeholder="Firma adı, plan veya anahtar ara..."
+          style={{ ...inputStyle, maxWidth: 340 }}
+        />
+
+        {visibleOrgs.length === 0 ? (
+          <div className="card" style={{ padding: "52px 24px", textAlign: "center" }}>
+            <div style={{ fontSize: 32, marginBottom: 10, opacity: 0.6 }}>🏢</div>
+            <div style={{ fontSize: 16, fontWeight: 600, color: "#fafafa", marginBottom: 6 }}>Organizasyon bulunamadı</div>
+            <div style={{ fontSize: 13, color: "#a1a1aa", marginBottom: 16 }}>
+              Müşterilerinize özel izole cihaz yönetimi için ilk organizasyonunuzu oluşturun.
+            </div>
+            {isSuperAdmin && (
+              <button onClick={() => setShowOrgModal(true)} style={primaryBtn}>+ Yeni Organizasyon Ekle</button>
+            )}
+          </div>
+        ) : (
+          <div className="card" style={{ overflow: "hidden" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+              <thead>
+                <tr style={{ borderBottom: "1px solid #27272a", color: "#a1a1aa", textAlign: "left" }}>
+                  <th style={thStyle}>Firma Adı</th>
+                  <th style={thStyle}>Plan</th>
+                  <th style={thStyle}>Cihaz / Limit</th>
+                  <th style={thStyle}>Kurulum Anahtarı (CustomerToken)</th>
+                  <th style={{ ...thStyle, textAlign: "right" }}>İşlem</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleOrgs.map((o) => {
+                  const devCount = devices.filter((d) => d.customerToken === o.customerToken).length;
+                  const onlineCount = devices.filter((d) => d.customerToken === o.customerToken && d.isOnline).length;
+                  return (
+                    <tr key={o.id} style={{ borderBottom: "1px solid #27272a" }}>
+                      <td style={{ ...tdStyle, fontWeight: 600, color: "#fafafa" }}>🏢 {o.name}</td>
+                      <td style={tdStyle}><span style={badgeStyle("#1e3a8a", "#93c5fd")}>{o.planTier}</span></td>
+                      <td style={tdStyle}>
+                        <span style={{ color: "#fafafa", fontWeight: 600 }}>{devCount}</span>
+                        <span style={{ color: "#71717a" }}> / {o.maxDevices}</span>
+                        <span style={{ marginLeft: 8, fontSize: 11, color: "#4ade80" }}>({onlineCount} çevrimiçi)</span>
+                      </td>
+                      <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 12, color: "#93c5fd" }}>{o.customerToken}</td>
+                      <td style={{ ...tdStyle, textAlign: "right" }}>
+                        <button
+                          onClick={() => {
+                            navigator.clipboard?.writeText(o.customerToken);
+                            notify(`"${o.name}" anahtarı kopyalandı.`);
+                          }}
+                          style={ghostBtn}
+                        >
+                          📋 Anahtarı Kopyala
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {showOrgModal && (
+          <div style={modalBackdrop}>
+            <div style={{ ...modalCard, maxWidth: 500 }}>
+              <div style={modalHeader}>
+                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Yeni Organizasyon (Müşteri Firması) Oluştur</h3>
+                <button onClick={() => setShowOrgModal(false)} style={closeXBtn}>✕</button>
+              </div>
+              <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
+                <div>
+                  <label style={labelStyle}>Firma Adı *</label>
+                  <input value={newOrgName} onChange={(e) => setNewOrgName(e.target.value)} placeholder="Örn: ABC Teknoloji A.Ş." style={inputStyle} autoFocus />
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div>
+                    <label style={labelStyle}>Plan</label>
+                    <select value={newOrgPlan} onChange={(e) => setNewOrgPlan(e.target.value)} style={inputStyle}>
+                      <option value="Free">Free</option>
+                      <option value="Basic">Basic</option>
+                      <option value="Standard">Standard</option>
+                      <option value="Enterprise">Enterprise</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={labelStyle}>Koltuk Limiti</label>
+                    <input type="number" min={1} value={newOrgSeats} onChange={(e) => setNewOrgSeats(Number(e.target.value) || 5)} style={inputStyle} />
+                  </div>
+                </div>
+                <div style={{ borderTop: "1px solid #27272a", paddingTop: 12, marginTop: 4 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "#93c5fd", marginBottom: 8 }}>
+                    Firma Yöneticisi Hesabı (İsteğe Bağlı — Hemen Giriş Yapabilmesi İçin)
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <input value={newOrgAdminName} onChange={(e) => setNewOrgAdminName(e.target.value)} placeholder="Yönetici Ad Soyad" style={inputStyle} />
+                    <input type="email" value={newOrgAdminEmail} onChange={(e) => setNewOrgAdminEmail(e.target.value)} placeholder="Yönetici E-posta (örn. bt@abcteknoloji.com)" style={inputStyle} />
+                    <input type="password" value={newOrgAdminPwd} onChange={(e) => setNewOrgAdminPwd(e.target.value)} placeholder="Giriş Şifresi" style={inputStyle} />
+                  </div>
+                </div>
+              </div>
+              <div style={modalFooter}>
+                <button onClick={() => setShowOrgModal(false)} style={secondaryBtn}>İptal</button>
+                <button onClick={createOrganization} disabled={orgSaving || !newOrgName.trim()} style={{ ...primaryBtn, opacity: newOrgName.trim() ? 1 : 0.5 }}>
+                  {orgSaving ? "Oluşturuluyor..." : "Organizasyon Oluştur"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   // =========================================================================
   // 1. DEPARTMANLAR

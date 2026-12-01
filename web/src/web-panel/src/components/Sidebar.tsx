@@ -42,6 +42,7 @@ export type NavView =
   | "licenses"
   | "warranties"
   | "vault"
+  | "organizations"
   | "users"
   | "departments"
   | "role-management"
@@ -162,6 +163,7 @@ const SECTIONS: { title: string; items: NavNode[] }[] = [
   {
     title: "Organizasyon",
     items: [
+      { id: "organizations", label: "Firmalar", icon: "🏢" },
       { id: "users", label: "Kullanıcılar", icon: "👥" },
       { id: "departments", label: "Departmanlar", icon: "🏛" },
       { id: "role-management", label: "Rol Yönetimi", icon: "🔐" },

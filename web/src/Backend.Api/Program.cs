@@ -84,10 +84,10 @@ static (AuthUserDto? User, string? EffectiveToken) ResolveScope(HttpContext ctx,
     var user = auth.ValidateToken(header);
     if (user is null) return (null, null);
 
-    // CompanyAdmin is ALWAYS strictly locked to their own company's CustomerToken
+    // CompanyAdmin is ALWAYS strictly locked to their own company's CustomerToken (never null/global!)
     var effectiveToken = string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
         ? (string.IsNullOrWhiteSpace(requestedToken) ? null : requestedToken.Trim())
-        : user.CustomerToken;
+        : (string.IsNullOrWhiteSpace(user.CustomerToken) ? "__UNASSIGNED_TENANT__" : user.CustomerToken.Trim());
 
     return (user, effectiveToken);
 }
