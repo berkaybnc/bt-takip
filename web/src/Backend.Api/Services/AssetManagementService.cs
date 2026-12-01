@@ -62,6 +62,13 @@ public sealed class AssetManagementService
         return true;
     }
 
+    public bool PermanentDeleteAsset(string id)
+    {
+        if (!_assets.TryRemove(id, out _)) return false;
+        PersistentStoreHelper.Save(AssetsFile, _assets.Values.ToList());
+        return true;
+    }
+
     /// <summary>Generates a printable 50x25mm SVG asset label with deterministic matrix pattern.</summary>
     public string? GenerateAssetLabelSvg(string id)
     {
@@ -105,11 +112,11 @@ public sealed class AssetManagementService
         return w;
     }
 
-    public bool DeleteWarranty(string id)
+    public WarrantyRecordDto? DeleteWarranty(string id)
     {
-        if (!_warranties.TryRemove(id, out _)) return false;
+        if (!_warranties.TryRemove(id, out var removed)) return null;
         PersistentStoreHelper.Save(WarrantiesFile, _warranties.Values.ToList());
-        return true;
+        return removed;
     }
 
     public IReadOnlyList<WarrantyRecordDto> GetWarranties() =>
@@ -126,11 +133,11 @@ public sealed class AssetManagementService
         return license;
     }
 
-    public bool DeleteLicense(string id)
+    public SoftwareLicenseDto? DeleteLicense(string id)
     {
-        if (!_licenses.TryRemove(id, out _)) return false;
+        if (!_licenses.TryRemove(id, out var removed)) return null;
         PersistentStoreHelper.Save(LicensesFile, _licenses.Values.ToList());
-        return true;
+        return removed;
     }
 
     public IReadOnlyList<SoftwareLicenseDto> GetLicenses() =>

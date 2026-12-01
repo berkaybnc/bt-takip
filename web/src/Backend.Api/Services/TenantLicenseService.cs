@@ -85,6 +85,23 @@ public sealed class TenantLicenseService
     public OrganizationDto? FindByToken(string customerToken) =>
         _orgs.Values.FirstOrDefault(o => string.Equals(o.CustomerToken, customerToken, StringComparison.Ordinal));
 
+    public OrganizationDto? UpdatePlanAndSeats(string? customerToken, string planTier, int maxDevices)
+    {
+        var org = string.IsNullOrWhiteSpace(customerToken)
+            ? _orgs.Values.FirstOrDefault()
+            : FindByToken(customerToken);
+        if (org is null) return null;
+
+        var updated = org with
+        {
+            PlanTier = string.IsNullOrWhiteSpace(planTier) ? org.PlanTier : planTier,
+            MaxDevices = Math.Max(org.MaxDevices, maxDevices)
+        };
+        _orgs[updated.Id] = updated;
+        PersistentStoreHelper.Save(OrgsFileName, _orgs.Values.ToList());
+        return updated;
+    }
+
     public PlanFeatureMatrixDto GetFeaturesForTier(string tier) =>
         PlanMatrix.FirstOrDefault(p => string.Equals(p.Tier, tier, StringComparison.OrdinalIgnoreCase))
         ?? PlanMatrix[0];

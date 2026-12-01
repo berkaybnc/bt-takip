@@ -18,6 +18,10 @@ import { NetworkModuleView } from "../components/NetworkModuleView";
 import { SoftwareDeploymentView } from "../components/SoftwareDeploymentView";
 import { NotificationsView } from "../components/NotificationsView";
 import { AssetsModuleView } from "../components/AssetsModuleView";
+import { OrganizationModuleView } from "../components/OrganizationModuleView";
+import { ReportsAndBillingView } from "../components/ReportsAndBillingView";
+import { SystemManagementView } from "../components/SystemManagementView";
+import { HelpAndToolsView } from "../components/HelpAndToolsView";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
 import { LoginView } from "../components/LoginView";
 import { authFetch, getStoredToken, setStoredToken } from "../lib/authFetch";
@@ -619,7 +623,7 @@ export default function ControlPanelPage() {
             />
           )}
 
-          {(activeView === "inventory" || activeView === "trash" || activeView === "licenses" || activeView === "warranties" || activeView === "vault") && (
+          {(activeView === "inventory" || activeView === "licenses" || activeView === "warranties" || activeView === "vault") && (
             <AssetsModuleView
               apiBase={API_BASE}
               mode={activeView}
@@ -644,8 +648,33 @@ export default function ControlPanelPage() {
             />
           )}
 
-          {(activeView === "departments" || activeView === "role-management" || activeView === "reports" || activeView === "my-license" || activeView === "purchase") && (
-            <OrganizationsAndLicensesView apiBase={API_BASE} isSuperAdmin={isSuperAdmin} orgs={orgs} warranties={warranties} licenses={licenses} onReload={loadAll} />
+          {(activeView === "departments" || activeView === "role-management" || activeView === "trash") && (
+            <OrganizationModuleView
+              apiBase={API_BASE}
+              mode={activeView}
+              devices={devices}
+              isSuperAdmin={isSuperAdmin}
+              companyFilter={companyFilter}
+              onNavigate={setActiveView}
+              onReload={loadAll}
+            />
+          )}
+
+          {(activeView === "reports" || activeView === "my-license" || activeView === "purchase") && (
+            <ReportsAndBillingView
+              apiBase={API_BASE}
+              mode={activeView}
+              devices={devices}
+              licenses={licenses}
+              warranties={warranties}
+              securityEvents={securityEvents}
+              alerts={alerts}
+              sessions={sessions}
+              isSuperAdmin={isSuperAdmin}
+              companyFilter={companyFilter}
+              onNavigate={setActiveView}
+              onReload={loadAll}
+            />
           )}
 
           {activeView === "agent-installer" && (
@@ -741,16 +770,27 @@ export default function ControlPanelPage() {
             />
           )}
 
-          {(activeView === "audit-logs" || activeView === "sessions" || activeView === "updates" || activeView === "update-operations" || activeView === "help-center" || activeView === "release-notes" || activeView === "tools") && (
-            <div className="card" style={{ padding: 20 }}>
-              <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>
-                {activeView === "updates" || activeView === "update-operations" ? "Güncelleme Uyumluluğu" :
-                 activeView === "audit-logs" || activeView === "sessions" ? "Sistem & Loglar" :
-                 activeView === "release-notes" ? "Sürüm Notları (v1.1.0)" :
-                 activeView === "help-center" ? "Yardım Merkezi" : "Cihaz & Modül Yönetimi"}
-              </h2>
-              <AgentsListView devices={devices} searchText={searchText} onSelectAgent={openAgentDetail} onRemoteConnect={triggerRemoteConnect} onRefreshInventory={triggerInventoryRefresh} />
-            </div>
+          {(activeView === "audit-logs" || activeView === "sessions" || activeView === "updates" || activeView === "update-operations") && (
+            <SystemManagementView
+              apiBase={API_BASE}
+              mode={activeView}
+              isSuperAdmin={isSuperAdmin}
+              companyFilter={companyFilter}
+              orgName={user.orgName || "Medicom Bilişim"}
+              onSelectAgent={(id) => {
+                const found = devices.find((x) => x.deviceId === id);
+                if (found) openAgentDetail(found);
+              }}
+              onNavigate={setActiveView}
+            />
+          )}
+
+          {(activeView === "help-center" || activeView === "release-notes" || activeView === "tools") && (
+            <HelpAndToolsView
+              apiBase={API_BASE}
+              mode={activeView}
+              onNavigate={setActiveView}
+            />
           )}
         </main>
       </div>

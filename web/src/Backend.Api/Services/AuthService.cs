@@ -243,6 +243,17 @@ public sealed class AuthService
         return updated;
     }
 
+    public bool RestoreUser(string id) => SetUserStatus(id, "Aktif") is not null;
+
+    public bool PermanentDeleteUser(string id)
+    {
+        var existing = _usersByEmail.Values.FirstOrDefault(u => u.Profile.Id == id);
+        if (existing is null || existing.Profile.Id == "USR-ROOT") return false;
+        if (!_usersByEmail.TryRemove(existing.Profile.Email.Trim(), out _)) return false;
+        PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
+        return true;
+    }
+
     public UserInvitationDto CreateInvitation(UserInvitationDto inv)
     {
         _invitations[inv.Id] = inv;

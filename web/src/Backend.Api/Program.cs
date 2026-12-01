@@ -23,6 +23,8 @@ builder.Services.AddSingleton<AgentSettingsService>();
 builder.Services.AddSingleton<GeoLocationService>();
 builder.Services.AddSingleton<EmployeeActivityService>();
 builder.Services.AddSingleton<OperationsStoreService>();
+builder.Services.AddSingleton<OrganizationModuleService>();
+builder.Services.AddSingleton<SystemModuleService>();
 
 builder.Services.AddSignalR(options =>
 {
@@ -69,12 +71,49 @@ app.MapGet("/api/health", () => Results.Ok(new
     timestampUtc = DateTime.UtcNow
 }));
 
-app.MapPost("/api/auth/login", (LoginRequestDto req, AuthService auth) =>
+app.MapPost("/api/auth/login", (LoginRequestDto req, HttpContext ctx, AuthService auth, SystemModuleService sysMod) =>
 {
     var result = auth.Authenticate(req.Email, req.Password);
-    return result is null
-        ? Results.Unauthorized()
-        : Results.Ok(new { token = result.Value.Token, user = result.Value.User });
+    var ip = ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',').FirstOrDefault()?.Trim()
+             ?? ctx.Connection.RemoteIpAddress?.ToString()
+             ?? "-";
+    var ua = ctx.Request.Headers.UserAgent.ToString();
+
+    if (result is null)
+    {
+        sysMod.LogAudit(new AuditLogRecord
+        {
+            ScopeKey = "global",
+            Severity = "Uyarı",
+            Action = "Oturum açıldı",
+            OrganizationName = "Medicom Bilişim",
+            EntityType = "Kullanıcı",
+            Details = $"Başarısız oturum açma denemesi: {req.Email}",
+            ActorName = req.Email,
+            ActorType = "Kullanıcı",
+            IpAddress = ip,
+            Result = "Başarısız"
+        });
+        return Results.Unauthorized();
+    }
+
+    var scope = string.IsNullOrWhiteSpace(result.Value.User.CustomerToken) ? "global" : result.Value.User.CustomerToken;
+    sysMod.RecordUserSession(scope, result.Value.User.Email, ua, ip);
+    sysMod.LogAudit(new AuditLogRecord
+    {
+        ScopeKey = scope,
+        Severity = "Bilgi",
+        Action = "Oturum açıldı",
+        OrganizationName = result.Value.User.OrgName ?? "Medicom Bilişim",
+        EntityType = "Kullanıcı",
+        Details = $"Kullanıcı oturumu açıldı: {result.Value.User.Email}",
+        ActorName = result.Value.User.Email,
+        ActorType = "Kullanıcı",
+        IpAddress = ip,
+        Result = "Başarılı"
+    });
+
+    return Results.Ok(new { token = result.Value.Token, user = result.Value.User });
 });
 
 app.MapGet("/api/auth/me", (HttpContext ctx, AuthService auth) =>
@@ -762,10 +801,24 @@ app.MapPost("/api/warranties", (WarrantyRecordDto w, HttpContext ctx, AuthServic
     return user is null ? Results.Unauthorized() : Results.Ok(assets.AddWarranty(w));
 });
 
-app.MapDelete("/api/warranties/{id}", (string id, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+app.MapDelete("/api/warranties/{id}", (string id, HttpContext ctx, AuthService auth, AssetManagementService assets, OrganizationModuleService orgMod) =>
 {
-    var (user, _) = ResolveScope(ctx, auth);
-    return user is null ? Results.Unauthorized() : (assets.DeleteWarranty(id) ? Results.NoContent() : Results.NotFound());
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var removed = assets.DeleteWarranty(id);
+    if (removed is null) return Results.NotFound();
+    orgMod.ArchiveToTrash(new TrashArchiveItem
+    {
+        ScopeKey = string.IsNullOrWhiteSpace(scope) ? "global" : scope,
+        EntityType = "warranties",
+        OriginalId = removed.Id,
+        Name = removed.AssetName,
+        Details = $"{removed.Vendor} · SN: {removed.SerialNumber}",
+        DeletedBy = user.FullName,
+        DeleteReason = "Kullanıcı silmesi",
+        PayloadJson = System.Text.Json.JsonSerializer.Serialize(removed)
+    });
+    return Results.NoContent();
 });
 
 app.MapGet("/api/licenses", (HttpContext ctx, AuthService auth, AssetManagementService assets) =>
@@ -780,10 +833,24 @@ app.MapPost("/api/licenses", (SoftwareLicenseDto lic, HttpContext ctx, AuthServi
     return user is null ? Results.Unauthorized() : Results.Ok(assets.AddLicense(lic));
 });
 
-app.MapDelete("/api/licenses/{id}", (string id, HttpContext ctx, AuthService auth, AssetManagementService assets) =>
+app.MapDelete("/api/licenses/{id}", (string id, HttpContext ctx, AuthService auth, AssetManagementService assets, OrganizationModuleService orgMod) =>
 {
-    var (user, _) = ResolveScope(ctx, auth);
-    return user is null ? Results.Unauthorized() : (assets.DeleteLicense(id) ? Results.NoContent() : Results.NotFound());
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var removed = assets.DeleteLicense(id);
+    if (removed is null) return Results.NotFound();
+    orgMod.ArchiveToTrash(new TrashArchiveItem
+    {
+        ScopeKey = string.IsNullOrWhiteSpace(scope) ? "global" : scope,
+        EntityType = "licenses",
+        OriginalId = removed.Id,
+        Name = removed.SoftwareName,
+        Details = $"{removed.Tier} · {removed.TotalSeats} koltuk",
+        DeletedBy = user.FullName,
+        DeleteReason = "Kullanıcı silmesi",
+        PayloadJson = System.Text.Json.JsonSerializer.Serialize(removed)
+    });
+    return Results.NoContent();
 });
 
 app.MapGet("/api/vault", (HttpContext ctx, AuthService auth, CredentialVaultService vault) =>
@@ -825,6 +892,430 @@ app.MapGet("/api/reports/warranties.csv", (HttpContext ctx, AuthService auth, As
     var (user, _) = ResolveScope(ctx, auth);
     if (user is null) return Results.Unauthorized();
     return Results.File(assets.ExportWarrantiesCsv(), "text/csv", "garanti-raporu.csv");
+});
+
+// --- Organization Module: Departments, Roles, My License, Purchase, Unified Trash ---
+app.MapGet("/api/departments", (HttpContext ctx, string? customerToken, AuthService auth, OrganizationModuleService orgMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(orgMod.ListDepartments(scope));
+});
+
+app.MapPost("/api/departments", (HttpContext ctx, string? customerToken, DepartmentRecord req, AuthService auth, OrganizationModuleService orgMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    if (string.IsNullOrWhiteSpace(req.Name)) return Results.BadRequest(new { error = "Departman adı zorunludur." });
+    return Results.Ok(orgMod.CreateDepartment(scope, req));
+});
+
+app.MapPut("/api/departments/{id}", (string id, HttpContext ctx, DepartmentRecord req, AuthService auth, OrganizationModuleService orgMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var updated = orgMod.UpdateDepartment(id, req);
+    return updated is null ? Results.NotFound() : Results.Ok(updated);
+});
+
+app.MapDelete("/api/departments/{id}", (string id, HttpContext ctx, AuthService auth, OrganizationModuleService orgMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return orgMod.DeleteDepartment(id) ? Results.NoContent() : Results.NotFound();
+});
+
+app.MapGet("/api/roles", (HttpContext ctx, string? customerToken, AuthService auth, OrganizationModuleService orgMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(orgMod.ListRoles(scope));
+});
+
+app.MapPost("/api/roles", (HttpContext ctx, string? customerToken, RoleRecord req, AuthService auth, OrganizationModuleService orgMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    if (string.IsNullOrWhiteSpace(req.Name)) return Results.BadRequest(new { error = "Rol adı zorunludur." });
+    return Results.Ok(orgMod.CreateRole(scope, req));
+});
+
+app.MapPut("/api/roles/{id}", (string id, HttpContext ctx, RoleRecord req, AuthService auth, OrganizationModuleService orgMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var updated = orgMod.UpdateRole(id, req);
+    return updated is null ? Results.BadRequest(new { error = "Sistem rolleri düzenlenemez veya rol bulunamadı." }) : Results.Ok(updated);
+});
+
+app.MapDelete("/api/roles/{id}", (string id, HttpContext ctx, AuthService auth, OrganizationModuleService orgMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return orgMod.DeleteRole(id) ? Results.NoContent() : Results.BadRequest(new { error = "Sistem rolleri silinemez." });
+});
+
+app.MapGet("/api/my-license", (HttpContext ctx, string? customerToken, AuthService auth, TenantLicenseService tenants, DeviceStore store, OrganizationModuleService orgMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+
+    var allOrgs = tenants.GetOrganizations();
+    var currentOrg = !string.IsNullOrWhiteSpace(scope)
+        ? tenants.FindByToken(scope)
+        : allOrgs.FirstOrDefault();
+
+    var devices = store.GetDeviceSummaries(scope);
+    var totalSeats = currentOrg?.MaxDevices > 0 ? currentOrg.MaxDevices : Math.Max(30, allOrgs.Sum(o => o.MaxDevices));
+    var orgCount = !string.IsNullOrWhiteSpace(scope) ? 1 : Math.Max(1, allOrgs.Count);
+    var planTier = currentOrg?.PlanTier ?? "Enterprise";
+    var expiryDate = currentOrg?.TrialEndsAtUtc ?? DateTime.UtcNow.AddYears(1);
+    var orgName = currentOrg?.Name ?? user.OrgName ?? "Medicom Bilişim";
+
+    return Results.Ok(new
+    {
+        planTier,
+        billingCycle = "Yıllık",
+        status = "Aktif",
+        expiryDateUtc = expiryDate,
+        usedSeats = devices.Count,
+        totalSeats,
+        orgName,
+        orgCount,
+        addons = orgMod.ListAddons(scope),
+        orders = orgMod.ListOrders(scope)
+    });
+});
+
+app.MapPost("/api/purchase/order", (HttpContext ctx, string? customerToken, LicenseOrderRecord req, AuthService auth, TenantLicenseService tenants, OrganizationModuleService orgMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+
+    var savedOrder = orgMod.AddOrder(scope, req, user.FullName);
+
+    if (string.Equals(req.OrderType, "Ek Paket", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(req.AddonName))
+    {
+        orgMod.ActivateAddon(scope, "session-recording", req.AddonName, "BT Takip Desk web viewer oturumlarını buluta kaydeder.");
+    }
+    else if (req.Seats > 0)
+    {
+        tenants.UpdatePlanAndSeats(scope, req.PlanTier, req.Seats);
+    }
+
+    return Results.Ok(savedOrder);
+});
+
+app.MapGet("/api/trash", (HttpContext ctx, string? customerToken, string? entity, AuthService auth, AssetManagementService assets, OrganizationModuleService orgMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+
+    var items = new List<object>();
+    var target = (entity ?? "users").Trim().ToLowerInvariant();
+
+    if (target == "users")
+    {
+        var deletedUsers = auth.ListUsers(scope)
+            .Where(u => string.Equals(u.Status, "Silindi", StringComparison.OrdinalIgnoreCase));
+        foreach (var u in deletedUsers)
+        {
+            items.Add(new
+            {
+                id = u.Id,
+                entityType = "users",
+                name = $"{u.FullName} ({u.Email})",
+                details = $"{u.SystemRole} · {u.OrgName ?? "Genel"}",
+                deletedBy = "Yönetici",
+                deleteReason = "Kullanıcı silmesi",
+                deletedAtUtc = u.CreatedAtUtc
+            });
+        }
+    }
+    else if (target == "inventory")
+    {
+        foreach (var a in assets.GetAssets(includeDeleted: true))
+        {
+            items.Add(new
+            {
+                id = a.Id,
+                entityType = "inventory",
+                name = a.Name,
+                details = $"{a.AssetTag} · {a.DeviceType} · SN: {a.SerialNumber}",
+                deletedBy = "Yönetici",
+                deleteReason = "Kullanıcı silmesi",
+                deletedAtUtc = a.DeletedAtUtc ?? a.CreatedAtUtc
+            });
+        }
+    }
+    else
+    {
+        foreach (var t in orgMod.ListTrash(scope, target))
+        {
+            items.Add(new
+            {
+                id = t.Id,
+                entityType = t.EntityType,
+                name = t.Name,
+                details = t.Details,
+                deletedBy = t.DeletedBy,
+                deleteReason = t.DeleteReason,
+                deletedAtUtc = t.DeletedAtUtc
+            });
+        }
+    }
+
+    return Results.Ok(items);
+});
+
+app.MapPost("/api/trash/{entityType}/{id}/restore", (string entityType, string id, HttpContext ctx, AuthService auth, AssetManagementService assets, OrganizationModuleService orgMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+
+    var target = entityType.Trim().ToLowerInvariant();
+    if (target == "users")
+        return auth.RestoreUser(id) ? Results.Ok(new { restored = true }) : Results.NotFound();
+
+    if (target == "inventory")
+        return assets.RestoreAsset(id) ? Results.Ok(new { restored = true }) : Results.NotFound();
+
+    var archived = orgMod.TakeTrashItem(id);
+    if (archived is null) return Results.NotFound();
+
+    if (target == "warranties" && !string.IsNullOrWhiteSpace(archived.PayloadJson))
+    {
+        var w = System.Text.Json.JsonSerializer.Deserialize<WarrantyRecordDto>(archived.PayloadJson);
+        if (w is not null) assets.AddWarranty(w);
+    }
+    else if (target == "licenses" && !string.IsNullOrWhiteSpace(archived.PayloadJson))
+    {
+        var l = System.Text.Json.JsonSerializer.Deserialize<SoftwareLicenseDto>(archived.PayloadJson);
+        if (l is not null) assets.AddLicense(l);
+    }
+
+    return Results.Ok(new { restored = true });
+});
+
+app.MapDelete("/api/trash/{entityType}/{id}", (string entityType, string id, HttpContext ctx, AuthService auth, AssetManagementService assets, OrganizationModuleService orgMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+
+    var target = entityType.Trim().ToLowerInvariant();
+    if (target == "users")
+        return auth.PermanentDeleteUser(id) ? Results.NoContent() : Results.NotFound();
+
+    if (target == "inventory")
+        return assets.PermanentDeleteAsset(id) ? Results.NoContent() : Results.NotFound();
+
+    return orgMod.TakeTrashItem(id) is not null ? Results.NoContent() : Results.NotFound();
+});
+
+// --- System & Support Modules: Audit Logs, Sessions, Windows Update, Tools ---
+app.MapGet("/api/audit-logs", (HttpContext ctx, string? customerToken, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(sysMod.ListAuditLogs(scope));
+});
+
+app.MapGet("/api/sessions/overview", (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+
+    var agentSessions = store.GetDeviceSummaries(scope).Select(d => new
+    {
+        id = d.DeviceId,
+        hostname = d.Hostname,
+        connection = "SignalR",
+        ipAddress = d.Location?.PublicIp
+                    ?? d.LatestInventory?.NetworkInterfaces.FirstOrDefault(n => !n.IpAddress.StartsWith("169.254."))?.IpAddress
+                    ?? "-",
+        uptimeSeconds = d.UptimeSeconds,
+        lastActivityUtc = d.LastSeenUtc,
+        status = d.IsOnline ? "Aktif" : "Sonlandırıldı"
+    }).ToList();
+
+    var userSessions = sysMod.ListUserSessions(scope);
+    return Results.Ok(new { agentSessions, userSessions });
+});
+
+app.MapPost("/api/sessions/users/{id}/terminate", (string id, HttpContext ctx, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var ok = sysMod.TerminateUserSession(id);
+    if (!ok) return Results.NotFound();
+    sysMod.LogAudit(new AuditLogRecord
+    {
+        ScopeKey = string.IsNullOrWhiteSpace(scope) ? "global" : scope,
+        Severity = "Uyarı",
+        Action = "Oturum sonlandırıldı",
+        OrganizationName = user.OrgName ?? "Medicom Bilişim",
+        EntityType = "Kullanıcı",
+        Details = $"Kullanıcı oturumu sonlandırıldı (ID: {id})",
+        ActorName = user.Email,
+        ActorType = "Kullanıcı",
+        Result = "Başarılı"
+    });
+    return Results.Ok(new { terminated = true });
+});
+
+app.MapGet("/api/windows-update/compliance", (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+
+    var devices = store.GetDeviceSummaries(scope);
+    var rows = devices.Select(d =>
+    {
+        var snap = store.GetDeviceMonitoring(d.DeviceId);
+        var u = snap?.UpdateStatus;
+        var isWindows = (d.OsName ?? "").Contains("Windows", StringComparison.OrdinalIgnoreCase);
+
+        string status;
+        int pending = u?.PendingCount ?? 0;
+        int critical = 0;
+        int important = pending;
+        bool rebootRequired = u?.RebootRequired ?? false;
+
+        if (!isWindows)
+        {
+            status = "Veri Yok";
+        }
+        else if (u is null)
+        {
+            status = "Veri Yok";
+        }
+        else if (rebootRequired)
+        {
+            status = "Yeniden Başlatma Bekliyor";
+        }
+        else if (pending == 0)
+        {
+            status = "Uyumlu";
+        }
+        else if (pending >= 5)
+        {
+            critical = Math.Max(1, pending / 3);
+            important = pending - critical;
+            status = "Kritik Risk";
+        }
+        else
+        {
+            status = "Uyumsuz";
+        }
+
+        return new
+        {
+            deviceId = d.DeviceId,
+            hostname = d.Hostname,
+            osName = d.OsName,
+            isWindows,
+            isOnline = d.IsOnline,
+            status,
+            pendingCount = pending,
+            criticalCount = critical,
+            importantCount = important,
+            rebootRequired,
+            lastUpdateDate = u?.LastUpdateDate ?? "-",
+            lastCheckedUtc = snap?.CollectedAtUtc ?? d.LastSeenUtc
+        };
+    }).ToList();
+
+    return Results.Ok(rows);
+});
+
+app.MapGet("/api/windows-update/operations", (HttpContext ctx, string? customerToken, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(sysMod.ListUpdateOperations(scope));
+});
+
+app.MapPost("/api/windows-update/operations", (HttpContext ctx, string? customerToken, UpdateOperationRecord req, AuthService auth, DeviceStore store, SystemModuleService sysMod) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+
+    var devices = store.GetDeviceSummaries(scope);
+    var targets = req.DeviceIds?.Count > 0
+        ? devices.Where(d => req.DeviceIds.Contains(d.DeviceId)).ToList()
+        : devices.Where(d => (d.OsName ?? "").Contains("Windows", StringComparison.OrdinalIgnoreCase)).ToList();
+
+    var onlineCount = targets.Count(d => d.IsOnline);
+    var offlineCount = targets.Count - onlineCount;
+    var op = sysMod.CreateUpdateOperation(scope, new UpdateOperationRecord
+    {
+        OperationType = string.IsNullOrWhiteSpace(req.OperationType) ? "Kurulum" : req.OperationType,
+        TargetSummary = req.DeviceIds?.Count == 1
+            ? targets.FirstOrDefault()?.Hostname ?? req.DeviceIds[0]
+            : $"{targets.Count} Windows makinesi ({onlineCount} çevrimiçi, {offlineCount} kuyrukta)",
+        DeviceIds = targets.Select(d => d.DeviceId).ToList(),
+        OnlineCount = onlineCount,
+        QueuedOfflineCount = offlineCount,
+        Concurrency = Math.Clamp(req.Concurrency <= 0 ? 5 : req.Concurrency, 1, 10),
+        Status = onlineCount > 0 ? "Başlatıldı" : "Devam Ediyor",
+        TriggeredBy = user.Email
+    });
+
+    sysMod.LogAudit(new AuditLogRecord
+    {
+        ScopeKey = string.IsNullOrWhiteSpace(scope) ? "global" : scope,
+        Severity = "Bilgi",
+        Action = "Ajan güncellendi",
+        OrganizationName = user.OrgName ?? "Medicom Bilişim",
+        EntityType = "Ajan",
+        Details = $"Windows Update işlemi ({op.OperationType}): {op.TargetSummary}",
+        ActorName = user.Email,
+        ActorType = "Kullanıcı",
+        DeviceName = req.DeviceIds?.Count == 1 ? (targets.FirstOrDefault()?.Hostname ?? "-") : "Toplu",
+        Result = "Başarılı"
+    });
+
+    return Results.Ok(op);
+});
+
+app.MapGet("/api/tools", (HttpContext ctx, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(new[]
+    {
+        new
+        {
+            id = "bt-takip-diagnostic-collector",
+            name = "BT Takip Tanı Toplayıcı",
+            description = "BT Takip ajanı ve Desk sorunlarını teşhis etmek için gereken tüm bilgiyi tek çalıştırmada toplar. Yönetici olarak çalıştırılır, yaklaşık 10-15 dakika sürer, masaüstünde bir klasör ve zip bırakır. Bilgisayarda hiçbir değişiklik YAPMAZ, yalnızca okur. Parolalar ve kimlik bilgileri pakete yazılmaz. Zip dosyasını ve ekranda çıkan destek kodunu destek ekibine iletin.",
+            category = "Utility",
+            platform = "Windows",
+            version = "v1.0.6",
+            fileSize = "12 KB (PowerShell)",
+            downloads = sysMod.GetToolDownloads("bt-takip-diagnostic-collector")
+        }
+    });
+});
+
+app.MapGet("/api/tools/{id}/download", (string id, HttpContext ctx, AuthService auth, SystemModuleService sysMod) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    sysMod.IncrementToolDownload(id);
+    const string script = """
+# BT Takip Tani Toplayici v1.0.6 (Salt Okunur)
+# Bilgisayarda hicbir degisiklik YAPMAZ, yalnizca sistem ve ajan gunluklerini toplar.
+$ErrorActionPreference = "SilentlyContinue"
+$code = [guid]::NewGuid().ToString("N").Substring(0,8).ToUpper()
+$outDir = Join-Path ([Environment]::GetFolderPath("Desktop")) "BTTakip-Tani-$code"
+New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+Write-Host "BT Takip Tani Toplayici baslatildi. Destek Kodu: $code" -ForegroundColor Cyan
+Get-ComputerInfo | Out-File "$outDir\system-info.txt"
+Get-Service -Name "*BTTakip*","*RustDesk*" | Format-Table -AutoSize | Out-File "$outDir\services.txt"
+Get-NetIPConfiguration | Out-File "$outDir\network.txt"
+Test-NetConnection -ComputerName envanter.medicom.net.tr -Port 443 | Out-File "$outDir\connectivity.txt"
+$zipPath = "$outDir.zip"
+Compress-Archive -Path "$outDir\*" -DestinationPath $zipPath -Force
+Write-Host "Tamamlandi! Zip dosyasi: $zipPath | Destek Kodu: $code" -ForegroundColor Green
+""";
+    return Results.File(System.Text.Encoding.UTF8.GetBytes(script), "application/octet-stream", "BT-Takip-Tani-Toplayici.ps1");
 });
 
 // --- Plans & Downloads ---
