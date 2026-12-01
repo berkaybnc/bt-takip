@@ -11,7 +11,12 @@ import { EmployeeActivityView } from "../components/EmployeeActivityView";
 import { DeskDevicesView } from "../components/DeskDevicesView";
 import { UsersManagementView } from "../components/UsersManagementView";
 import { AlarmsModuleView } from "../components/AlarmsModuleView";
-import { SecurityComplianceView } from "../components/AlarmsSecurityView";
+import { AgentInstallerView } from "../components/AgentInstallerView";
+import { TicketsModuleView } from "../components/TicketsModuleView";
+import { SecurityModuleView } from "../components/SecurityModuleView";
+import { NetworkModuleView } from "../components/NetworkModuleView";
+import { SoftwareDeploymentView } from "../components/SoftwareDeploymentView";
+import { NotificationsView } from "../components/NotificationsView";
 import { DownloadAgentModal } from "../components/DownloadAgentModal";
 import { LoginView } from "../components/LoginView";
 import { authFetch, getStoredToken, setStoredToken } from "../lib/authFetch";
@@ -19,7 +24,6 @@ import {
   AgentsListView,
   InventoryView,
   OrganizationsAndLicensesView,
-  TicketsView,
   VaultView
 } from "../components/ManagementViews";
 import {
@@ -527,10 +531,36 @@ export default function ControlPanelPage() {
           )}
 
           {(activeView === "tickets" || activeView === "tickets-create" || activeView === "tickets-history" || activeView === "ticket-contacts") && (
-            <TicketsView apiBase={API_BASE} tickets={tickets} onReload={loadAll} />
+            <TicketsModuleView
+              apiBase={API_BASE}
+              mode={
+                activeView === "tickets-create"
+                  ? "create"
+                  : activeView === "tickets-history"
+                    ? "history"
+                    : activeView === "ticket-contacts"
+                      ? "contacts"
+                      : "list"
+              }
+              tickets={tickets}
+              devices={devices}
+              currentUserEmail={user.email}
+              onNavigate={(next) =>
+                setActiveView(
+                  next === "create"
+                    ? "tickets-create"
+                    : next === "history"
+                      ? "tickets-history"
+                      : next === "contacts"
+                        ? "ticket-contacts"
+                        : "tickets"
+                )
+              }
+              onReload={loadAll}
+            />
           )}
 
-          {(activeView === "alarms" || activeView === "alarms-list" || activeView === "alarms-create" || activeView === "alarm-rules" || activeView === "notifications") && (
+          {(activeView === "alarms" || activeView === "alarms-list" || activeView === "alarms-create" || activeView === "alarm-rules") && (
             <AlarmsModuleView
               apiBase={API_BASE}
               mode={
@@ -562,11 +592,31 @@ export default function ControlPanelPage() {
             />
           )}
 
+          {activeView === "notifications" && (
+            <NotificationsView alerts={alerts} securityEvents={securityEvents} onReload={loadAll} />
+          )}
+
           {(activeView === "security" || activeView === "compliance" || activeView === "cvss" || activeView === "cvss-preferences" || activeView === "ransomware") && (
-            <SecurityComplianceView
+            <SecurityModuleView
               apiBase={API_BASE}
+              mode={
+                activeView === "ransomware"
+                  ? "ransomware"
+                  : activeView === "compliance"
+                    ? "compliance"
+                    : activeView === "cvss"
+                      ? "cvss"
+                      : activeView === "cvss-preferences"
+                        ? "cvss-preferences"
+                        : "dashboard"
+              }
               devices={devices}
+              alerts={alerts}
               securityEvents={securityEvents}
+              isSuperAdmin={isSuperAdmin}
+              companyFilter={companyFilter}
+              onSelectAgent={openAgentDetail}
+              onReload={loadAll}
             />
           )}
 
@@ -589,13 +639,13 @@ export default function ControlPanelPage() {
           )}
 
           {activeView === "agent-installer" && (
-            <div className="card" style={{ padding: 20 }}>
-              <h2 style={{ margin: "0 0 10px", fontSize: 18 }}>Ajan Yükleyici</h2>
-              <p style={{ color: "#a1a1aa", fontSize: 13, marginBottom: 14 }}>
-                Windows, macOS ve Linux için masaüstü uygulaması ve önceden yapılandırılmış <code>agent-config.json</code> dosyasını indirebilirsiniz.
-              </p>
-              <button onClick={() => setShowDownloadModal(true)} className="btn-accent">⬇ Ajan İndirme Penceresini Aç</button>
-            </div>
+            <AgentInstallerView
+              apiBase={API_BASE}
+              isSuperAdmin={isSuperAdmin}
+              defaultCustomerToken={user.customerToken ?? undefined}
+              orgs={orgs}
+              onOpenUploadModal={() => setShowDownloadModal(true)}
+            />
           )}
 
           {activeView === "agent-settings" && (
@@ -630,18 +680,61 @@ export default function ControlPanelPage() {
 
           {(activeView === "desk" || activeView === "desk-recordings") && (
             <DeskDevicesView
+              apiBase={API_BASE}
+              initialTab={activeView === "desk-recordings" ? "recordings" : "devices"}
               devices={devices}
               sessions={sessions}
               onSelectAgent={openAgentDetail}
               onRemoteConnect={triggerRemoteConnect}
+              onReload={loadAll}
             />
           )}
 
-          {(activeView === "network-devices" || activeView === "network-credentials" || activeView === "network-profiles" || activeView === "network-blocking" || activeView === "packages" || activeView === "package-deployments" || activeView === "maintenance-windows" || activeView === "smart-groups" || activeView === "package-bundles" || activeView === "deployment-report" || activeView === "audit-logs" || activeView === "sessions" || activeView === "updates" || activeView === "update-operations" || activeView === "help-center" || activeView === "release-notes" || activeView === "tools") && (
+          {(activeView === "network-devices" || activeView === "network-credentials" || activeView === "network-profiles" || activeView === "network-blocking") && (
+            <NetworkModuleView
+              apiBase={API_BASE}
+              mode={
+                activeView === "network-credentials"
+                  ? "credentials"
+                  : activeView === "network-profiles"
+                    ? "profiles"
+                    : activeView === "network-blocking"
+                      ? "blocking"
+                      : "devices"
+              }
+              devices={devices}
+              isSuperAdmin={isSuperAdmin}
+              companyFilter={companyFilter}
+              onReload={loadAll}
+            />
+          )}
+
+          {(activeView === "packages" || activeView === "package-deployments" || activeView === "maintenance-windows" || activeView === "smart-groups" || activeView === "package-bundles" || activeView === "deployment-report") && (
+            <SoftwareDeploymentView
+              apiBase={API_BASE}
+              mode={
+                activeView === "package-deployments"
+                  ? "deployments"
+                  : activeView === "maintenance-windows"
+                    ? "maintenance"
+                    : activeView === "smart-groups"
+                      ? "smart-groups"
+                      : activeView === "package-bundles"
+                        ? "bundles"
+                        : activeView === "deployment-report"
+                          ? "report"
+                          : "packages"
+              }
+              devices={devices}
+              isSuperAdmin={isSuperAdmin}
+              companyFilter={companyFilter}
+            />
+          )}
+
+          {(activeView === "audit-logs" || activeView === "sessions" || activeView === "updates" || activeView === "update-operations" || activeView === "help-center" || activeView === "release-notes" || activeView === "tools") && (
             <div className="card" style={{ padding: 20 }}>
               <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>
                 {activeView === "updates" || activeView === "update-operations" ? "Güncelleme Uyumluluğu" :
-                 activeView === "packages" || activeView === "package-deployments" ? "Yazılım Dağıtımı" :
                  activeView === "audit-logs" || activeView === "sessions" ? "Sistem & Loglar" :
                  activeView === "release-notes" ? "Sürüm Notları (v1.1.0)" :
                  activeView === "help-center" ? "Yardım Merkezi" : "Cihaz & Modül Yönetimi"}

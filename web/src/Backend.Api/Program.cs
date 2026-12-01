@@ -22,6 +22,7 @@ builder.Services.AddSingleton<EnterpriseSecurityService>();
 builder.Services.AddSingleton<AgentSettingsService>();
 builder.Services.AddSingleton<GeoLocationService>();
 builder.Services.AddSingleton<EmployeeActivityService>();
+builder.Services.AddSingleton<OperationsStoreService>();
 
 builder.Services.AddSignalR(options =>
 {
@@ -251,12 +252,6 @@ app.MapPost("/api/organizations/with-admin", (
     return Results.Created($"/api/organizations/{org.Id}", new { organization = org, adminUser = companyAdmin });
 });
 
-app.MapGet("/api/users", (HttpContext ctx, AuthService auth) =>
-{
-    var (user, effectiveToken) = ResolveScope(ctx, auth);
-    return user is null ? Results.Unauthorized() : Results.Ok(auth.ListUsers(effectiveToken));
-});
-
 // --- Devices (Strictly Tenant-Scoped) ---
 app.MapGet("/api/devices", (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store) =>
 {
@@ -436,6 +431,165 @@ app.MapPut("/api/employee-activity/app-rule", (HttpContext ctx, string? customer
     var (user, scope) = ResolveScope(ctx, auth, customerToken);
     if (user is null) return Results.Unauthorized();
     return Results.Ok(activity.UpsertAppRule(scope, body));
+});
+
+// --- CVSS Preferences, Network Ops, Software Deployment, Desk Unattended ---
+app.MapGet("/api/cvss/preferences", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetCvssPrefs(scope));
+});
+
+app.MapPut("/api/cvss/preferences", (HttpContext ctx, string? customerToken, CvssPreferencesRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.SaveCvssPrefs(scope, body));
+});
+
+app.MapPost("/api/cvss/overrides", (HttpContext ctx, string? customerToken, CvssOverrideRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.AddCvssOverride(scope, body));
+});
+
+app.MapDelete("/api/cvss/overrides/{id}", (string id, HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.RemoveCvssOverride(scope, id));
+});
+
+app.MapPost("/api/cvss/accepted-risks", (HttpContext ctx, string? customerToken, CvssAcceptedRiskRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.AddAcceptedRisk(scope, body));
+});
+
+app.MapDelete("/api/cvss/accepted-risks/{id}", (string id, HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.RemoveAcceptedRisk(scope, id));
+});
+
+app.MapGet("/api/network/snmp-credentials", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetSnmpCreds(scope));
+});
+app.MapPost("/api/network/snmp-credentials", (HttpContext ctx, string? customerToken, SnmpCredentialRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.AddSnmpCred(scope, body));
+});
+app.MapDelete("/api/network/snmp-credentials/{id}", (string id, HttpContext ctx, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (ops.DeleteSnmpCred(id) ? Results.NoContent() : Results.NotFound());
+});
+
+app.MapGet("/api/network/block-rules", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetBlockRules(scope));
+});
+app.MapPost("/api/network/block-rules", (HttpContext ctx, string? customerToken, NetworkBlockRuleRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.AddBlockRule(scope, body));
+});
+app.MapDelete("/api/network/block-rules/{id}", (string id, HttpContext ctx, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (ops.DeleteBlockRule(id) ? Results.NoContent() : Results.NotFound());
+});
+
+app.MapGet("/api/software/packages", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetPackages(scope));
+});
+app.MapPost("/api/software/packages", (HttpContext ctx, string? customerToken, SoftwarePackageRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.AddPackage(scope, body));
+});
+app.MapDelete("/api/software/packages/{id}", (string id, HttpContext ctx, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (ops.DeletePackage(id) ? Results.NoContent() : Results.NotFound());
+});
+
+app.MapGet("/api/software/deployments", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetDeployments(scope));
+});
+app.MapPost("/api/software/deployments", (HttpContext ctx, string? customerToken, PackageDeploymentRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    body.CreatedBy = user.Email;
+    return Results.Ok(ops.AddDeployment(scope, body));
+});
+
+app.MapGet("/api/software/maintenance-windows", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetMaintWindows(scope));
+});
+app.MapPost("/api/software/maintenance-windows", (HttpContext ctx, string? customerToken, MaintenanceWindowRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.AddMaintWindow(scope, body));
+});
+app.MapDelete("/api/software/maintenance-windows/{id}", (string id, HttpContext ctx, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (ops.DeleteMaintWindow(id) ? Results.NoContent() : Results.NotFound());
+});
+
+app.MapGet("/api/software/smart-groups", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetSmartGroups(scope));
+});
+app.MapPost("/api/software/smart-groups", (HttpContext ctx, string? customerToken, SmartGroupRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.AddSmartGroup(scope, body));
+});
+app.MapDelete("/api/software/smart-groups/{id}", (string id, HttpContext ctx, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (ops.DeleteSmartGroup(id) ? Results.NoContent() : Results.NotFound());
+});
+
+app.MapGet("/api/software/bundles", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetBundles(scope));
+});
+app.MapPost("/api/software/bundles", (HttpContext ctx, string? customerToken, PackageBundleRecord body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    body.CreatedBy = user.Email;
+    return Results.Ok(ops.AddBundle(scope, body));
+});
+app.MapDelete("/api/software/bundles/{id}", (string id, HttpContext ctx, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (ops.DeleteBundle(id) ? Results.NoContent() : Results.NotFound());
+});
+
+app.MapGet("/api/desk/unattended", (HttpContext ctx, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetDeskUnattendedFlags());
+});
+app.MapPut("/api/desk/unattended/{key}", (string key, HttpContext ctx, DeskUnattendedToggleDto body, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(new { key, enabled = ops.SetDeskUnattended(key, body.Enabled) });
 });
 
 app.MapPost("/api/devices/{deviceId}/refresh", async (
@@ -838,3 +992,4 @@ app.MapHub<AgentHub>("/hubs/agent");
 app.Run("http://0.0.0.0:5100");
 
 public sealed record DeviceCompanyAssignDto(string? CustomerToken);
+public sealed record DeskUnattendedToggleDto(bool Enabled);
