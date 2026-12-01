@@ -186,6 +186,24 @@ public sealed class Worker(
                         await _connection.InvokeAsync("SendAdvancedMonitoring", adv, stoppingToken);
                     }
 
+                    // Automatic internet speed test shortly after boot (~20s) and every 30 minutes (180 ticks)
+                    if (tickCount == 2 || (tickCount > 0 && tickCount % 180 == 0))
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var (down, up, ping) = await AgentCommandRunner.ExecuteSpeedTestAsync(serverUrl, stoppingToken);
+                                if (down > 0 && _connection.State == HubConnectionState.Connected)
+                                {
+                                    await _connection.InvokeAsync("ReportSpeedTestResult", collector.DeviceId, down, up, ping, stoppingToken);
+                                    WriteAgentLog($"Auto SpeedTest OK: Down={down} Mbps, Up={up} Mbps, Ping={ping} ms");
+                                }
+                            }
+                            catch { }
+                        }, stoppingToken);
+                    }
+
                     // Auto-update check on tick 12 (~2 min after boot) and every 6 hours (2160 ticks)
                     if (tickCount == 12 || (tickCount > 0 && tickCount % 2160 == 0))
                     {

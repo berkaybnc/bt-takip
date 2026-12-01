@@ -581,7 +581,17 @@ export function AgentDetailView({
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12 }}>
             <MiniStat label="Birincil IPv4" value={primaryNic?.ipAddress || "-"} color="#60a5fa" />
             <MiniStat label="Ağ Geçidi (Gateway)" value={primaryNic?.gatewayIp || "-"} />
-            <MiniStat label="Bağlantı Hızı" value={primaryNic?.linkSpeedMbps ? `${primaryNic.linkSpeedMbps} Mbps` : "-"} color="#4ade80" />
+            <MiniStat
+              label={speedTests.length > 0 ? `Bağlantı Hızı (Ping: ${speedTests[0].pingMs} ms • Link: ${primaryNic?.linkSpeedMbps ?? 0} Mbps)` : "Bağlantı Hızı (Otomatik Ölçülüyor)"}
+              value={
+                speedTests.length > 0
+                  ? `↓ ${speedTests[0].downloadMbps} / ↑ ${speedTests[0].uploadMbps} Mbps`
+                  : primaryNic?.linkSpeedMbps
+                    ? `${primaryNic.linkSpeedMbps} Mbps (Yerel Link)`
+                    : "-"
+              }
+              color="#4ade80"
+            />
             <MiniStat label="Toplam Trafik (↑ / ↓)" value={primaryNic ? `${primaryNic.bytesSentMb ?? 0} / ${primaryNic.bytesReceivedMb ?? 0} MB` : "-"} />
           </div>
 
