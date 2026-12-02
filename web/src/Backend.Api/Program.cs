@@ -1061,28 +1061,28 @@ app.MapPost("/api/compliance/refresh-cve-db", async (HttpContext ctx, AuthServic
     return user is null ? Results.Unauthorized() : Results.Ok(new { ok = true, stats = (await catalog.RefreshCisaKevAsync()).Ok ? catalog.GetStats() : catalog.GetStats() });
 });
 
-// --- SuperAdmin-Only Agent Uninstall Key ---
-app.MapGet("/api/admin/uninstall-key", (HttpContext ctx, AuthService auth, EnterpriseSecurityService sec) =>
+// --- SuperAdmin-Only Per-Company Agent Uninstall Key ---
+app.MapGet("/api/admin/uninstall-key", (HttpContext ctx, string? customerToken, AuthService auth, EnterpriseSecurityService sec) =>
 {
     var (user, _) = ResolveScope(ctx, auth);
     if (user is null) return Results.Unauthorized();
     if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
         return Results.Forbid();
-    return Results.Ok(sec.GetUninstallKey());
+    return Results.Ok(sec.GetUninstallKey(customerToken));
 });
 
-app.MapPost("/api/admin/uninstall-key/rotate", (HttpContext ctx, AuthService auth, EnterpriseSecurityService sec) =>
+app.MapPost("/api/admin/uninstall-key/rotate", (HttpContext ctx, string? customerToken, AuthService auth, EnterpriseSecurityService sec) =>
 {
     var (user, _) = ResolveScope(ctx, auth);
     if (user is null) return Results.Unauthorized();
     if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
         return Results.Forbid();
-    return Results.Ok(sec.RotateUninstallKey());
+    return Results.Ok(sec.RotateUninstallKey(customerToken));
 });
 
 app.MapPost("/api/devices/verify-uninstall-key", (VerifyUninstallKeyRequest body, EnterpriseSecurityService sec) =>
 {
-    return Results.Ok(new { valid = sec.VerifyUninstallKey(body.Key) });
+    return Results.Ok(new { valid = sec.VerifyUninstallKey(body.CustomerToken, body.Key) });
 });
 
 // --- Tickets, Assets, Warranties, Licenses, Vault ---
@@ -2362,4 +2362,4 @@ public sealed record TwoFactorCodeDto(string Code);
 public sealed record TestEmailDto(string? ToEmail);
 public sealed record SeatTransferDto(string TargetCustomerOrgId, int Seats);
 public sealed record ReleaseFileMetaDto(string Version, DateTime UploadedAtUtc);
-public sealed record VerifyUninstallKeyRequest(string? Key);
+public sealed record VerifyUninstallKeyRequest(string? CustomerToken, string? Key);

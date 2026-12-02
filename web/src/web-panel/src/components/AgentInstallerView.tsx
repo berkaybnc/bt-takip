@@ -29,26 +29,31 @@ export function AgentInstallerView({
   const [showUninstallKey, setShowUninstallKey] = useState(false);
   const [rotatingKey, setRotatingKey] = useState(false);
 
+  const selectedOrgName = orgs.find((o) => o.customerToken === selectedToken)?.name || "Genel";
+
   useEffect(() => {
     if (!isSuperAdmin) return;
-    authFetch(`${apiBase}/api/admin/uninstall-key`)
+    setUninstallKey("");
+    const qs = selectedToken ? `?customerToken=${encodeURIComponent(selectedToken)}` : "";
+    authFetch(`${apiBase}/api/admin/uninstall-key${qs}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.key) setUninstallKey(d.key);
       })
       .catch(() => {});
-  }, [apiBase, isSuperAdmin]);
+  }, [apiBase, isSuperAdmin, selectedToken]);
 
   const rotateUninstallKey = async () => {
     setRotatingKey(true);
     try {
-      const r = await authFetch(`${apiBase}/api/admin/uninstall-key/rotate`, { method: "POST" });
+      const qs = selectedToken ? `?customerToken=${encodeURIComponent(selectedToken)}` : "";
+      const r = await authFetch(`${apiBase}/api/admin/uninstall-key/rotate${qs}`, { method: "POST" });
       if (r.ok) {
         const d = await r.json();
         if (d?.key) {
           setUninstallKey(d.key);
           setShowUninstallKey(true);
-          setCopiedMsg("Yeni SuperAdmin kaldırma şifresi üretildi.");
+          setCopiedMsg(`${selectedOrgName} için yeni kaldırma şifresi üretildi.`);
           setTimeout(() => setCopiedMsg(""), 3000);
         }
       }
@@ -126,9 +131,11 @@ Start-Process -FilePath "$dir\\KURULUM-SERVIS.bat" -Verb RunAs -Wait`;
       {isSuperAdmin && (
         <div className="card" style={{ padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", borderColor: "#7f1d1d" }}>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: "#fca5a5" }}>🔒 SuperAdmin Ajan Kaldırma Şifresi (Tamper Koruması)</div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "#fca5a5" }}>
+              🔒 {selectedOrgName} — Ajan Kaldırma Şifresi (İşletmeye Özel)
+            </div>
             <div style={{ fontSize: 11.5, color: "#a1a1aa", marginTop: 2 }}>
-              Ajan Görev Yöneticisi&apos;nden sonlandırılsa bile <strong>3 sn içinde otomatik geri başlar</strong>. Kaldırma işlemi (<code>KALDIR.bat</code>) yalnızca bu şifre ile yapılabilir.
+              Bu şifre yalnızca <strong>{selectedOrgName}</strong> işletmesindeki tüm cihazların ajanlarını kaldırmak için geçerlidir (diğer işletmelerde çalışmaz).
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

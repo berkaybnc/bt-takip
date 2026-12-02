@@ -84,10 +84,10 @@ public sealed class EnterpriseSecurityService
         };
     }
 
-    // --- Ransomware Protection & SuperAdmin Uninstall Key ---
+    // --- Ransomware Protection & Per-Company SuperAdmin Uninstall Keys ---
     private const string RansomwareFile = "ransomware-alerts.json";
-    private const string UninstallKeyFile = "uninstall-key.json";
-    private UninstallKeyRecord _uninstallKey;
+    private const string UninstallKeysFile = "uninstall-keys-by-org.json";
+    private readonly ConcurrentDictionary<string, UninstallKeyRecord> _uninstallKeys = new(StringComparer.OrdinalIgnoreCase);
 
     public EnterpriseSecurityService(CveCatalogService cveCatalog)
     {
@@ -95,32 +95,46 @@ public sealed class EnterpriseSecurityService
         foreach (var a in PersistentStoreHelper.Load<List<RansomwareAlertDto>>(RansomwareFile) ?? [])
             _ransomwareAlerts.Enqueue(a);
 
-        var loadedKey = PersistentStoreHelper.Load<UninstallKeyRecord>(UninstallKeyFile);
-        if (loadedKey is not null && !string.IsNullOrWhiteSpace(loadedKey.Key))
+        var loadedKeys = PersistentStoreHelper.Load<Dictionary<string, UninstallKeyRecord>>(UninstallKeysFile);
+        if (loadedKeys is not null)
         {
-            _uninstallKey = loadedKey;
-        }
-        else
-        {
-            _uninstallKey = new UninstallKeyRecord { Key = GenerateUninstallKey(), UpdatedAtUtc = DateTime.UtcNow };
-            PersistentStoreHelper.Save(UninstallKeyFile, _uninstallKey);
+            foreach (var kv in loadedKeys)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value?.Key))
+                    _uninstallKeys[kv.Key] = kv.Value;
+            }
         }
     }
 
-    public UninstallKeyRecord GetUninstallKey() => _uninstallKey;
+    private static string NormalizeOrgKey(string? customerToken) =>
+        string.IsNullOrWhiteSpace(customerToken) ? "global" : customerToken.Trim();
 
-    public UninstallKeyRecord RotateUninstallKey()
+    public UninstallKeyRecord GetUninstallKey(string? customerToken)
     {
-        _uninstallKey = new UninstallKeyRecord { Key = GenerateUninstallKey(), UpdatedAtUtc = DateTime.UtcNow };
-        PersistentStoreHelper.Save(UninstallKeyFile, _uninstallKey);
-        return _uninstallKey;
+        var orgKey = NormalizeOrgKey(customerToken);
+        return _uninstallKeys.GetOrAdd(orgKey, _ =>
+        {
+            var rec = new UninstallKeyRecord { CustomerToken = orgKey, Key = GenerateUninstallKey(), UpdatedAtUtc = DateTime.UtcNow };
+            PersistentStoreHelper.Save(UninstallKeysFile, _uninstallKeys.ToDictionary(k => k.Key, v => v.Value));
+            return rec;
+        });
     }
 
-    public bool VerifyUninstallKey(string? candidate)
+    public UninstallKeyRecord RotateUninstallKey(string? customerToken)
+    {
+        var orgKey = NormalizeOrgKey(customerToken);
+        var rec = new UninstallKeyRecord { CustomerToken = orgKey, Key = GenerateUninstallKey(), UpdatedAtUtc = DateTime.UtcNow };
+        _uninstallKeys[orgKey] = rec;
+        PersistentStoreHelper.Save(UninstallKeysFile, _uninstallKeys.ToDictionary(k => k.Key, v => v.Value));
+        return rec;
+    }
+
+    public bool VerifyUninstallKey(string? customerToken, string? candidate)
     {
         if (string.IsNullOrWhiteSpace(candidate)) return false;
+        var expected = GetUninstallKey(customerToken).Key;
         var a = Encoding.UTF8.GetBytes(candidate.Trim().ToUpperInvariant());
-        var b = Encoding.UTF8.GetBytes(_uninstallKey.Key.Trim().ToUpperInvariant());
+        var b = Encoding.UTF8.GetBytes(expected.Trim().ToUpperInvariant());
         return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
     }
 
@@ -137,6 +151,7 @@ public sealed class EnterpriseSecurityService
 
     public sealed class UninstallKeyRecord
     {
+        public string CustomerToken { get; set; } = "global";
         public string Key { get; set; } = string.Empty;
         public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
     }

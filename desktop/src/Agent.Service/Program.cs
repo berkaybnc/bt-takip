@@ -81,9 +81,9 @@ static void RunWindowsServiceInstaller(bool install)
             return;
         }
 
-        var verifyUrl = ResolveServerUrlForUninstall(installDir, srcDir);
+        var (verifyUrl, orgToken) = ResolveUninstallConfig(installDir, srcDir);
         Console.WriteLine($"Sifre sunucu uzerinden dogrulaniyor ({verifyUrl})...");
-        var (verified, verifyMsg) = VerifyUninstallKeyWithServer(verifyUrl, typedKey);
+        var (verified, verifyMsg) = VerifyUninstallKeyWithServer(verifyUrl, orgToken, typedKey);
         if (!verified)
         {
             Console.WriteLine($"[RED] {verifyMsg}");
@@ -240,8 +240,10 @@ static (bool Ok, string Output) RunTool(string fileName, string arguments)
     }
 }
 
-static string ResolveServerUrlForUninstall(string installDir, string srcDir)
+static (string ServerUrl, string CustomerToken) ResolveUninstallConfig(string installDir, string srcDir)
 {
+    var url = "https://envanter.medicom.net.tr";
+    var token = string.Empty;
     foreach (var cfgPath in new[] { Path.Combine(installDir, "agent-config.json"), Path.Combine(srcDir, "agent-config.json") })
     {
         try
@@ -249,19 +251,22 @@ static string ResolveServerUrlForUninstall(string installDir, string srcDir)
             if (!File.Exists(cfgPath)) continue;
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(cfgPath));
             if (doc.RootElement.TryGetProperty("ServerUrl", out var u) && !string.IsNullOrWhiteSpace(u.GetString()))
-                return u.GetString()!.TrimEnd('/');
+                url = u.GetString()!.TrimEnd('/');
+            if (doc.RootElement.TryGetProperty("CustomerToken", out var t) && !string.IsNullOrWhiteSpace(t.GetString()))
+                token = t.GetString()!.Trim();
+            if (!string.IsNullOrWhiteSpace(token)) break;
         }
         catch { }
     }
-    return "https://envanter.medicom.net.tr";
+    return (url, token);
 }
 
-static (bool Valid, string Message) VerifyUninstallKeyWithServer(string serverUrl, string key)
+static (bool Valid, string Message) VerifyUninstallKeyWithServer(string serverUrl, string customerToken, string key)
 {
     try
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        var payload = System.Text.Json.JsonSerializer.Serialize(new { key });
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { customerToken, key });
         using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
         var resp = http.PostAsync($"{serverUrl}/api/devices/verify-uninstall-key", content).GetAwaiter().GetResult();
         if (!resp.IsSuccessStatusCode)
@@ -271,7 +276,7 @@ static (bool Valid, string Message) VerifyUninstallKeyWithServer(string serverUr
         var ok = doc.RootElement.TryGetProperty("valid", out var v) && v.GetBoolean();
         return ok
             ? (true, "Dogrulandi.")
-            : (false, "Gecersiz SuperAdmin kaldirma sifresi!");
+            : (false, "Gecersiz isletme SuperAdmin kaldirma sifresi!");
     }
     catch (Exception ex)
     {
