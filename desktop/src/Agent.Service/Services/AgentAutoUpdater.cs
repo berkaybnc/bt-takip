@@ -134,13 +134,16 @@ public static class AgentAutoUpdater
             var installDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
+                var lockFile = Path.Combine(installDir, "updating.lock");
                 var scriptPath = Path.Combine(workDir, "apply-update.cmd");
                 var script = $"""
 @echo off
+echo updating > "{lockFile}"
 timeout /t 2 /nobreak >nul
 sc stop BTTakipAgent >nul 2>&1
 timeout /t 4 /nobreak >nul
 xcopy "{extractDir}\*" "{installDir}\" /E /Y /I >nul
+del /f /q "{lockFile}" >nul 2>&1
 sc start BTTakipAgent >nul 2>&1
 """;
                 await File.WriteAllTextAsync(scriptPath, script, ct);

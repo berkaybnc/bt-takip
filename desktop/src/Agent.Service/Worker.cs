@@ -46,10 +46,15 @@ public sealed class Worker(
                 p?.WaitForExit(5000);
             }
 
+            // Remove any stale update lock left over from an interrupted update
+            var staleLock = Path.Combine(AppContext.BaseDirectory, "updating.lock");
+            if (File.Exists(staleLock)) { try { File.Delete(staleLock); } catch { } }
+
+            var installDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
             RunSilent("sc.exe", "failure BTTakipAgent reset= 60 actions= restart/3000/restart/3000/restart/3000");
             RunSilent("sc.exe", "failureflag BTTakipAgent 1");
             RunSilent("schtasks.exe",
-                "/Create /TN \"BTTakipAgentWatchdog\" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR \"cmd.exe /c sc config BTTakipAgent start= auto & sc start BTTakipAgent\"");
+                $"/Create /TN \"BTTakipAgentWatchdog\" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR \"cmd.exe /c if not exist \\\"{installDir}\\updating.lock\\\" (sc config BTTakipAgent start= auto & sc start BTTakipAgent)\"");
         }
         catch { }
     }

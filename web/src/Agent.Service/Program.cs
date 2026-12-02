@@ -169,10 +169,10 @@ static void RunWindowsServiceInstaller(bool install)
     // Lock folder ACLs so standard users cannot delete/modify agent binaries
     RunTool("icacls.exe", $"\"{installDir}\" /inheritance:r /grant:r \"SYSTEM:(OI)(CI)F\" \"Administrators:(OI)(CI)F\" \"Users:(OI)(CI)RX\"");
 
-    // 5-minute SYSTEM Scheduled Task Watchdog: re-enables and restarts service if stopped or disabled
+    // 5-minute SYSTEM Scheduled Task Watchdog: re-enables and restarts service if stopped or disabled (skips during active self-update)
     RunTool("schtasks.exe", "/Delete /TN \"BTTakipAgentWatchdog\" /F");
     RunTool("schtasks.exe",
-        $"/Create /TN \"BTTakipAgentWatchdog\" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR \"cmd.exe /c sc config {serviceName} start= auto & sc start {serviceName}\"");
+        $"/Create /TN \"BTTakipAgentWatchdog\" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR \"cmd.exe /c if not exist \\\"{installDir}\\updating.lock\\\" (sc config {serviceName} start= auto & sc start {serviceName})\"");
 
     Console.WriteLine("[4/4] Servis baslatiliyor...");
     var (startOk, startOut) = RunSc($"start {serviceName}");
