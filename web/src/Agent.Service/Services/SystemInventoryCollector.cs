@@ -271,12 +271,37 @@ public sealed class SystemInventoryCollector
                 if (!drive.IsReady || drive.DriveType != DriveType.Fixed || drive.TotalSize <= 0)
                     continue;
 
+                var name = drive.Name ?? string.Empty;
+                var totalGb = Math.Round(drive.TotalSize / 1_073_741_824.0, 1);
+                var freeGb = Math.Round(drive.AvailableFreeSpace / 1_073_741_824.0, 1);
+
+                // macOS: filter out APFS container sub-volumes (/System/Volumes/*) and mounted .dmg disk images (< 2 GB or 100% read-only under /Volumes/)
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                {
+                    if (name.StartsWith("/System/Volumes/", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("/private/", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("/dev", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (name.StartsWith("/Volumes/", StringComparison.OrdinalIgnoreCase) &&
+                        (totalGb < 2.0 || (freeGb == 0 && totalGb < 20.0)))
+                        continue;
+                }
+                else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+                {
+                    if (name.StartsWith("/snap/", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("/boot", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("/run", StringComparison.OrdinalIgnoreCase) ||
+                        totalGb < 1.0)
+                        continue;
+                }
+
                 result.Add(new DiskInfoDto
                 {
-                    Name = drive.Name,
+                    Name = name,
                     FileSystem = drive.DriveFormat,
-                    TotalGb = Math.Round(drive.TotalSize / 1_073_741_824.0, 1),
-                    FreeGb = Math.Round(drive.AvailableFreeSpace / 1_073_741_824.0, 1)
+                    TotalGb = totalGb,
+                    FreeGb = freeGb
                 });
             }
             catch
