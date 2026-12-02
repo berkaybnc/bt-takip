@@ -18,7 +18,7 @@ export function DeskDevicesView({
   devices: DeviceSummary[];
   sessions: RemoteSession[];
   onSelectAgent: (device: DeviceSummary) => void;
-  onRemoteConnect: (remoteId: string, hostname: string) => void;
+  onRemoteConnect: (remoteId: string, hostname: string, password?: string | null) => void;
   onReload: () => void;
 }) {
   const [tab, setTab] = useState<"devices" | "recordings">(initialTab);
@@ -192,7 +192,7 @@ export function DeskDevicesView({
                             {d.hostname}
                           </button>
                           <code style={{ color: "#60a5fa", fontSize: 12 }}>{d.remoteId}</code>
-                          <button onClick={() => onRemoteConnect(d.remoteId, d.hostname)} className="btn-accent" style={{ fontSize: 11, padding: "3px 9px" }}>
+                          <button onClick={() => onRemoteConnect(d.remoteId, d.hostname, d.rustDeskPassword)} className="btn-accent" style={{ fontSize: 11, padding: "3px 9px" }}>
                             📡 RustDesk ile bağlan
                           </button>
                         </div>

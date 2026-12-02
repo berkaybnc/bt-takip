@@ -159,20 +159,17 @@ public static class RustDeskManager
                     return (false, string.Empty, desiredPassword, "RustDesk kuruldu ancak çalıştırılabilir dosya henüz bulunamadı.");
             }
 
+            if (string.Equals(desiredPassword, "__DISABLE_UNATTENDED__", StringComparison.OrdinalIgnoreCase))
+            {
+                RunRustDeskOption(exe, "--option approve-mode click");
+                return (true, GetRealId() ?? string.Empty, null, "Gözetimsiz erişim kapatıldı (bağlantıda karşı taraf onayı istenecek).");
+            }
+
             if (!string.IsNullOrWhiteSpace(desiredPassword))
             {
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-                {
-                    var consoleUser = GetMacConsoleUser();
-                    if (!string.IsNullOrWhiteSpace(consoleUser) && !string.Equals(consoleUser, "root", StringComparison.OrdinalIgnoreCase))
-                        RunCommand("su", $"- \"{consoleUser}\" -c \"\\\"{exe}\\\" --password \\\"{desiredPassword.Trim()}\\\"\"", 10000);
-                    else
-                        RunCommand(exe, $"--password \"{desiredPassword.Trim()}\"", 10000);
-                }
-                else
-                {
-                    RunCommand(exe, $"--password \"{desiredPassword.Trim()}\"", 10000);
-                }
+                RunRustDeskOption(exe, $"--password \"{desiredPassword.Trim()}\"");
+                RunRustDeskOption(exe, "--option approve-mode password");
+                RunRustDeskOption(exe, "--option verification-method use-permanent-password");
             }
 
             // Ensure the RustDesk background service is installed and RUNNING so the peer is ONLINE!
@@ -414,6 +411,21 @@ public static class RustDeskManager
         }
         catch { }
         return null;
+    }
+
+    private static void RunRustDeskOption(string exe, string args)
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var consoleUser = GetMacConsoleUser();
+            if (!string.IsNullOrWhiteSpace(consoleUser) && !string.Equals(consoleUser, "root", StringComparison.OrdinalIgnoreCase))
+            {
+                var escaped = args.Replace("\"", "\\\"");
+                RunCommand("su", $"- \"{consoleUser}\" -c \"\\\"{exe}\\\" {escaped}\"", 10000);
+                return;
+            }
+        }
+        RunCommand(exe, args, 10000);
     }
 
     private static string? GetMacConsoleUser()

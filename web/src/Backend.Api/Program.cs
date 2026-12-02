@@ -792,10 +792,42 @@ app.MapGet("/api/desk/unattended", (HttpContext ctx, AuthService auth, Operation
     var (user, _) = ResolveScope(ctx, auth);
     return user is null ? Results.Unauthorized() : Results.Ok(ops.GetDeskUnattendedFlags());
 });
-app.MapPut("/api/desk/unattended/{key}", (string key, HttpContext ctx, DeskUnattendedToggleDto body, AuthService auth, OperationsStoreService ops) =>
+app.MapPut("/api/desk/unattended/{key}", async (string key, HttpContext ctx, DeskUnattendedToggleDto body, AuthService auth, OperationsStoreService ops, DeviceStore store, IHubContext<AgentHub, IAgentClient> hub) =>
 {
-    var (user, _) = ResolveScope(ctx, auth);
-    return user is null ? Results.Unauthorized() : Results.Ok(new { key, enabled = ops.SetDeskUnattended(key, body.Enabled) });
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var enabled = ops.SetDeskUnattended(key, body.Enabled);
+
+    static string GenerateUnattendedPwd()
+    {
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+        var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(10);
+        return new string(bytes.Select(b => chars[b % chars.Length]).ToArray());
+    }
+
+    var targets = key == "org_all"
+        ? store.GetDeviceSummaries(scope).Where(d => d.IsOnline).ToList()
+        : store.GetDeviceSummaries(scope).Where(d => d.DeviceId == key && d.IsOnline).ToList();
+
+    foreach (var dev in targets)
+    {
+        var connId = store.GetOnlineConnectionId(dev.DeviceId);
+        if (string.IsNullOrWhiteSpace(connId)) continue;
+
+        if (enabled)
+        {
+            var pwd = !string.IsNullOrWhiteSpace(dev.RustDeskPassword) ? dev.RustDeskPassword : GenerateUnattendedPwd();
+            store.UpdateRustDeskInfo(dev.DeviceId, dev.RustDeskInstalled, string.Empty, pwd, "Gözetimsiz erişim (şifre ile onaysız bağlantı) etkinleştiriliyor...");
+            await hub.Clients.Client(connId).EnsureRustDeskInstalled(pwd);
+        }
+        else
+        {
+            store.UpdateRustDeskInfo(dev.DeviceId, dev.RustDeskInstalled, string.Empty, null, "Gözetimsiz erişim kapatılıyor...");
+            await hub.Clients.Client(connId).EnsureRustDeskInstalled("__DISABLE_UNATTENDED__");
+        }
+    }
+
+    return Results.Ok(new { key, enabled });
 });
 
 app.MapPost("/api/devices/{deviceId}/refresh", async (
