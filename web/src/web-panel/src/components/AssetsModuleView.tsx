@@ -215,6 +215,129 @@ export function AssetsModuleView({
         { col: "Bending Center Desginer Beta", keywords: ["bending center", "bendingcenter"] }
       ];
 
+      const compactCpu = (raw?: string): string => {
+        if (!raw) return "";
+        return raw
+          .replace(/\b\d+(th|nd|rd|st)\s+Gen\b/gi, "")
+          .replace(/Intel\(R\)\s*Core\(TM\)/gi, "")
+          .replace(/Intel\(R\)|AMD|Core\(TM\)|Processor|CPU\s*@.*$|with\s+Radeon.*$|\(R\)|\(TM\)/gi, "")
+          .replace(/\s+/g, " ")
+          .trim();
+      };
+
+      const compactGpu = (raw?: string): string => {
+        if (!raw || /bilinmiyor|microsoft basic|remote display|parsec|virtual/i.test(raw)) return "";
+        return raw
+          .replace(/NVIDIA\s*GeForce|NVIDIA|AMD\s*Radeon(\(TM\))?|Intel\(R\)|\(R\)|\(TM\)|Graphics|Series|Laptop\s+GPU/gi, "")
+          .replace(/\s+/g, " ")
+          .trim();
+      };
+
+      const compactDisks = (disks?: { totalGb: number }[]): string => {
+        if (!disks || disks.length === 0) return "";
+        const valid = disks.filter((dk) => Number.isFinite(dk.totalGb) && dk.totalGb >= 20);
+        if (valid.length === 0) return "";
+        return valid
+          .map((dk) => {
+            if (dk.totalGb >= 900) {
+              const tb = dk.totalGb / 1000;
+              return `${tb >= 1.8 ? Math.round(tb) : Number(tb.toFixed(1)).toString().replace(/\.0$/, "")}TB`;
+            }
+            return `${Math.round(dk.totalGb)}GB`;
+          })
+          .join("+");
+      };
+
+      const compactOs = (osName?: string, licStatus?: string): string => {
+        let base = (osName || "-").replace(/\s*\([^)]*\)/g, "").replace(/\b2[1-9]H[12]\b/gi, "").replace(/\s+/g, " ").trim();
+        if (!base) base = "-";
+        if (licStatus && /lisansl[ıi]/i.test(licStatus)) return `${base} (Lisanslı)`;
+        if (licStatus && /lisanss[ıi]z|bildirim/i.test(licStatus)) return `${base} (Lisanssız)`;
+        return base;
+      };
+
+      const detectPcType = (d?: DeviceSummary | null): string => {
+        const inv = d?.latestInventory;
+        if (inv?.chassisType && inv.chassisType !== "-") return inv.chassisType;
+        const mdl = `${inv?.model || ""} ${inv?.manufacturer || ""}`.toLowerCase();
+        if (/book|laptop|latitude|thinkpad|ideapad|zenbook|vivobook|probook|elitebook|pavilion|inspiron|vostro|yoga|surface/i.test(mdl))
+          return "Laptop";
+        if ((inv?.osName || d?.osName || "").toLowerCase().includes("server")) return "Sunucu";
+        return "Masaüstü";
+      };
+
+      const resolveManualUser = (d?: DeviceSummary | null): string => {
+        if (d?.assignedUser && d.assignedUser.trim()) return d.assignedUser.trim();
+        const act = (d?.activeUser || "").trim();
+        if (!act || act === "-" || /^(system|root|nt authority|local service|network service|administrator|admin)$/i.test(act))
+          return "-";
+        if (d?.hostname && act.toLowerCase() === d.hostname.toLowerCase()) return "-";
+        return act;
+      };
+
+      const isSystemOrDriverApp = (name: string, publisher?: string): boolean => {
+        const n = name.toLowerCase();
+        const p = (publisher || "").toLowerCase();
+        const sysNamePatterns = [
+          "microsoft visual c++",
+          "microsoft .net",
+          "windows sdk",
+          "windows software development",
+          "microsoft edge webview",
+          "microsoft update",
+          "security update",
+          "update for ",
+          "hotfix",
+          "microsoft onedrive",
+          "teams meeting add-in",
+          "windows pc health",
+          "clickonce",
+          "visual studio",
+          "iis ",
+          "windows subsystem",
+          "powershell",
+          "intel(r) ",
+          "intel ",
+          "nvidia graphics",
+          "nvidia audio",
+          "nvidia physx",
+          "nvidia frameview",
+          "nvidia usbc",
+          "realtek",
+          "amd chipset",
+          "amd software",
+          "vulkan",
+          "directx",
+          "openal",
+          "bonjour",
+          "apple application support",
+          "apple mobile device",
+          "dell supportassist",
+          "dell command",
+          "hp support",
+          "hp documentation",
+          "lenovo vantage",
+          "lenovo system",
+          "asus system",
+          "microsoft gameinput",
+          "xbox",
+          "cortana",
+          "bing",
+          "msxml",
+          "odbc driver",
+          "ole db",
+          "vss writer",
+          "runtime",
+          "redistributable",
+          "driver",
+          "bt takip"
+        ];
+        if (sysNamePatterns.some((pat) => n.includes(pat))) return true;
+        if (/kb\d{5,}/i.test(n)) return true;
+        if (p.includes("microsoft corporation") && !/(office|365|visio|project|sql server|power bi|teams)/i.test(n)) return true;
+        return false;
+      };
+
       // ===== 1. SEKME: Bilgisayarlar =====
       const pcHeaders = [
         "PC İsmi",
@@ -248,6 +371,16 @@ export function AssetsModuleView({
       const agentRows = filtered.filter((r) => !r.isManual);
       const pcRows: (string | number)[][] = [];
       const matchRows: (string | number)[][] = [];
+      const extraDeviceLicRows: (string | number)[][] = [];
+      const msSeen = new Set<string>();
+      const msRows: (string | number)[][] = [];
+
+      const addMsAccount = (acct?: string, pwd?: string) => {
+        const clean = (acct || "").trim();
+        if (!clean || clean === "-" || msSeen.has(clean.toLowerCase())) return;
+        msSeen.add(clean.toLowerCase());
+        msRows.push([clean, (pwd || "").trim() || "-"]);
+      };
 
       for (const r of agentRows) {
         const d = r.deviceObj;
@@ -255,26 +388,22 @@ export function AssetsModuleView({
         const primaryNic =
           inv?.networkInterfaces?.find((n) => n.status === "Up" && n.ipAddress && !n.ipAddress.startsWith("169.254.")) ??
           inv?.networkInterfaces?.[0];
-        const totalDiskGb = Math.round(
-          (inv?.disks ?? []).reduce((sum, dk) => sum + (Number.isFinite(dk.totalGb) ? dk.totalGb : 0), 0)
-        );
+
         const pcSpecs = inv
           ? [
-              inv.cpuModel || `${inv.cpuCores} Çekirdek`,
-              inv.totalRamMb > 0 ? `${(inv.totalRamMb / 1024).toFixed(0)} GB RAM` : "",
-              totalDiskGb > 0 ? `${totalDiskGb} GB Disk` : "",
-              inv.gpuModel && inv.gpuModel !== "Bilinmiyor" ? inv.gpuModel : ""
+              compactCpu(inv.cpuModel),
+              compactGpu(inv.gpuModel),
+              inv.totalRamMb > 0 ? `${Math.round(inv.totalRamMb / 1024)}GB` : "",
+              compactDisks(inv.disks)
             ]
               .filter(Boolean)
-              .join(" / ")
-          : [r.cpu, r.ram, r.storage].filter((x) => x && x !== "-").join(" / ") || "-";
+              .join("-")
+          : "-";
 
         const ipLoc = d?.location ? [d.location.city, d.location.country].filter(Boolean).join(", ") : "";
         const locationText = d?.physicalLocation?.trim() || ipLoc || "-";
-        const osBase = inv?.osVersion ? `${inv.osName || d?.osName || "-"} (${inv.osVersion})` : inv?.osName || d?.osName || "-";
-        const osText = inv?.osLicenseStatus && inv.osLicenseStatus !== "-"
-          ? `${osBase} [${inv.osLicenseStatus}]`
-          : osBase;
+        const osText = compactOs(inv?.osName || d?.osName, inv?.osLicenseStatus);
+        const userDisplay = resolveManualUser(d);
 
         const swList = inv?.installedSoftware ?? [];
         const deviceAssignedLics = d
@@ -313,25 +442,34 @@ export function AssetsModuleView({
         }
 
         const otherApps = swList
-          .filter((s) => !matchedNames.has(s.name))
-          .map((s) => (s.version && s.version !== "-" && s.version !== "Installed" ? `${s.name} (${s.version})` : s.name))
-          .slice(0, 60)
+          .filter((s) => !matchedNames.has(s.name) && !isSystemOrDriverApp(s.name, s.publisher))
+          .map((s) => s.name.trim())
+          .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+          .slice(0, 45)
           .join(", ");
+
+        const avRaw = (d?.antivirusStatus || "").trim();
+        const avDisplay =
+          !avRaw || avRaw === "Unknown" || avRaw === "Tespit Edilemedi"
+            ? (osText.toLowerCase().includes("windows") ? "Windows Defender" : "-")
+            : osText.toLowerCase().includes("windows") && !avRaw.toLowerCase().includes("defender")
+              ? `Windows Defender + ${avRaw}`
+              : avRaw;
 
         pcRows.push([
           r.name,
-          d?.activeUser || r.assignedUser,
+          userDisplay,
           d?.previousUser || "-",
           locationText,
           r.department,
           d?.userEmail || "-",
           d?.accountType || "-",
-          inv?.virtualizationType && inv.virtualizationType !== "Fiziksel" ? inv.virtualizationType : r.type,
-          pcSpecs,
+          detectPcType(d),
+          pcSpecs || "-",
           primaryNic?.macAddress || "-",
           osText,
           appValues["Office"],
-          d?.antivirusStatus || "-",
+          avDisplay,
           d?.notes || "-",
           appValues["Creo"],
           appValues["GStarCAD"],
@@ -354,15 +492,38 @@ export function AssetsModuleView({
             Boolean(l.microsoftAccount)
           ) ?? deviceAssignedLics[0];
 
+        const msAcctForDev = officeLic?.microsoftAccount || d?.microsoftAccount || "";
+        const msPwdForDev = officeLic?.accountPassword || d?.microsoftPassword || "";
+        const keyForDev = officeLic?.licenseKey || "";
+        addMsAccount(msAcctForDev, msPwdForDev);
+
         matchRows.push([
           r.name,
-          d?.activeUser || r.assignedUser,
+          userDisplay,
           d?.previousUser || "-",
           inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-" ? inv.officeLicenseInfo : appValues["Office"],
-          officeLic ? (officeLic.microsoftAccount || officeLic.softwareName) : "-",
-          officeLic?.accountPassword || "-",
-          officeLic?.licenseKey || "-"
+          msAcctForDev || officeLic?.softwareName || "-",
+          msPwdForDev || "-",
+          keyForDev || "-"
         ]);
+
+        // If device has Microsoft account / Office info on itself but no manual license row yet, include in Lisanslar sheet too
+        if (!officeLic && (d?.microsoftAccount || (inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-"))) {
+          extraDeviceLicRows.push([
+            new Date().toLocaleDateString("tr-TR"),
+            d?.companyName || "-",
+            locationText,
+            "Cihaz Kaydı",
+            r.name,
+            userDisplay !== "-" ? userDisplay : r.name,
+            inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-" ? inv.officeLicenseInfo : "Microsoft Office",
+            d?.microsoftAccount || "-",
+            d?.microsoftPassword || "-",
+            "-",
+            d?.notes || "-",
+            "-"
+          ]);
+        }
       }
 
       // ===== 2. SEKME: Lisanslar =====
@@ -380,25 +541,33 @@ export function AssetsModuleView({
         "Not",
         "Doğum Tarihi"
       ];
-      const licRows = licenses.map((l) => {
-        const firstDev = (l.assignedDeviceIds ?? [])
-          .map((id) => devices.find((d) => d.deviceId === id))
-          .find(Boolean);
-        return [
-          l.purchaseDate || (l.expiryDate ? new Date(l.expiryDate).toLocaleDateString("tr-TR") : "-"),
-          l.companyName || firstDev?.companyName || "-",
-          l.location || firstDev?.physicalLocation || firstDev?.location?.city || "-",
-          l.tier || l.billingCycle || "-",
-          l.storageLocation || "-",
-          l.assignedPerson || firstDev?.activeUser || firstDev?.hostname || "-",
-          l.softwareName || "-",
-          l.microsoftAccount || "-",
-          l.accountPassword || "-",
-          l.licenseKey || "-",
-          l.notes || "-",
-          l.birthDate || "-"
-        ];
-      });
+      const licRows = [
+        ...licenses.map((l) => {
+          const firstDev = (l.assignedDeviceIds ?? [])
+            .map((id) => devices.find((d) => d.deviceId === id))
+            .find(Boolean);
+          const owner = l.assignedPerson || (firstDev ? resolveManualUser(firstDev) : "-") || firstDev?.hostname || "-";
+          const msAcct = l.microsoftAccount || firstDev?.microsoftAccount || "";
+          const msPwd = l.accountPassword || firstDev?.microsoftPassword || "";
+          addMsAccount(msAcct, msPwd);
+
+          return [
+            l.purchaseDate || (l.expiryDate ? new Date(l.expiryDate).toLocaleDateString("tr-TR") : "-"),
+            l.companyName || firstDev?.companyName || "-",
+            l.location || firstDev?.physicalLocation || firstDev?.location?.city || "-",
+            l.tier || l.billingCycle || "-",
+            l.storageLocation || firstDev?.hostname || "-",
+            owner !== "-" ? owner : firstDev?.hostname || "-",
+            l.softwareName || "-",
+            msAcct || "-",
+            msPwd || "-",
+            l.licenseKey || "-",
+            l.notes || "-",
+            l.birthDate || "-"
+          ];
+        }),
+        ...extraDeviceLicRows
+      ];
 
       // ===== 3. SEKME: Eşleştirme =====
       const matchHeaders = [
@@ -413,14 +582,6 @@ export function AssetsModuleView({
 
       // ===== 4. SEKME: Microsoft Giriş Bilgileri =====
       const msHeaders = ["HESAP ADI", "ŞİFRE"];
-      const msSeen = new Set<string>();
-      const msRows: (string | number)[][] = [];
-      for (const l of licenses) {
-        const acct = (l.microsoftAccount || "").trim();
-        if (!acct || acct === "-" || msSeen.has(acct.toLowerCase())) continue;
-        msSeen.add(acct.toLowerCase());
-        msRows.push([acct, l.accountPassword || "-"]);
-      }
 
       downloadMultiSheetExcel("firma-tam-envanteri.xlsx", [
         { name: "Bilgisayarlar", headers: pcHeaders, rows: pcRows },
@@ -942,11 +1103,17 @@ export function AssetsModuleView({
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={() =>
-                              setLDeviceIds((prev) =>
-                                checked ? prev.filter((x) => x !== d.deviceId) : [...prev, d.deviceId]
-                              )
-                            }
+                            onChange={() => {
+                              const nextIds = checked ? lDeviceIds.filter((x) => x !== d.deviceId) : [...lDeviceIds, d.deviceId];
+                              setLDeviceIds(nextIds);
+                              if (!checked) {
+                                if (!lCompany && d.companyName) setLCompany(d.companyName);
+                                if (!lLocation && (d.physicalLocation || d.location?.city)) setLLocation(d.physicalLocation || d.location?.city || "");
+                                if (!lPerson && (d.assignedUser || d.activeUser)) setLPerson(d.assignedUser || d.activeUser || "");
+                                if (!lMsAccount && d.microsoftAccount) setLMsAccount(d.microsoftAccount);
+                                if (!lMsPassword && d.microsoftPassword) setLMsPassword(d.microsoftPassword);
+                              }
+                            }}
                           />
                           <span>
                             <span style={{ color: "#93c5fd" }}>[{d.companyName || "Firma"}]</span>{" "}

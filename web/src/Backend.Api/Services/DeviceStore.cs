@@ -14,10 +14,13 @@ public sealed class DeviceRecord
     public string Tag { get; set; } = string.Empty;
     public string Department { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    public string AssignedUser { get; set; } = string.Empty;
     public string PreviousUser { get; set; } = string.Empty;
     public string UserEmail { get; set; } = string.Empty;
     public string AccountType { get; set; } = string.Empty;
     public string PhysicalLocation { get; set; } = string.Empty;
+    public string MicrosoftAccount { get; set; } = string.Empty;
+    public string MicrosoftPassword { get; set; } = string.Empty;
     public bool RustDeskInstalled { get; set; }
     public string? RustDeskPassword { get; set; }
     public string? RustDeskStatusMessage { get; set; }
@@ -37,10 +40,13 @@ internal sealed class PersistedDeviceRecord
     public string Tag { get; set; } = string.Empty;
     public string Department { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    public string AssignedUser { get; set; } = string.Empty;
     public string PreviousUser { get; set; } = string.Empty;
     public string UserEmail { get; set; } = string.Empty;
     public string AccountType { get; set; } = string.Empty;
     public string PhysicalLocation { get; set; } = string.Empty;
+    public string MicrosoftAccount { get; set; } = string.Empty;
+    public string MicrosoftPassword { get; set; } = string.Empty;
     public bool RustDeskInstalled { get; set; }
     public string? RustDeskPassword { get; set; }
     public string? RustDeskStatusMessage { get; set; }
@@ -84,10 +90,13 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                     Tag = p.Tag,
                     Department = p.Department,
                     Notes = p.Notes,
+                    AssignedUser = p.AssignedUser,
                     PreviousUser = p.PreviousUser,
                     UserEmail = p.UserEmail,
                     AccountType = p.AccountType,
                     PhysicalLocation = p.PhysicalLocation,
+                    MicrosoftAccount = p.MicrosoftAccount,
+                    MicrosoftPassword = p.MicrosoftPassword,
                     RustDeskInstalled = p.RustDeskInstalled || (p.LatestInventory?.RustDeskInstalled ?? false),
                     RustDeskPassword = p.RustDeskPassword,
                     RustDeskStatusMessage = p.RustDeskStatusMessage,
@@ -151,10 +160,13 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                 Tag = d.Tag,
                 Department = d.Department,
                 Notes = d.Notes,
+                AssignedUser = d.AssignedUser,
                 PreviousUser = d.PreviousUser,
                 UserEmail = d.UserEmail,
                 AccountType = d.AccountType,
                 PhysicalLocation = d.PhysicalLocation,
+                MicrosoftAccount = d.MicrosoftAccount,
+                MicrosoftPassword = d.MicrosoftPassword,
                 RustDeskInstalled = d.RustDeskInstalled,
                 RustDeskPassword = d.RustDeskPassword,
                 RustDeskStatusMessage = d.RustDeskStatusMessage,
@@ -201,6 +213,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
             SerialNumber = KeepBest(incoming.SerialNumber, existing.SerialNumber),
             BiosVersion = KeepBest(incoming.BiosVersion, existing.BiosVersion),
             GpuModel = KeepBest(incoming.GpuModel, existing.GpuModel),
+            ChassisType = KeepBest(incoming.ChassisType, existing.ChassisType),
             VirtualizationType = KeepBest(incoming.VirtualizationType, existing.VirtualizationType),
             DomainName = KeepBest(incoming.DomainName, existing.DomainName),
             ActiveUser = KeepBest(incoming.ActiveUser, existing.ActiveUser),
@@ -440,10 +453,13 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         rec.Tag = (meta.Tag ?? string.Empty).Trim();
         rec.Department = (meta.Department ?? string.Empty).Trim();
         rec.Notes = (meta.Notes ?? string.Empty).Trim();
+        rec.AssignedUser = (meta.AssignedUser ?? string.Empty).Trim();
         rec.PreviousUser = (meta.PreviousUser ?? string.Empty).Trim();
         rec.UserEmail = (meta.UserEmail ?? string.Empty).Trim();
         rec.AccountType = (meta.AccountType ?? string.Empty).Trim();
         rec.PhysicalLocation = (meta.PhysicalLocation ?? string.Empty).Trim();
+        rec.MicrosoftAccount = (meta.MicrosoftAccount ?? string.Empty).Trim();
+        rec.MicrosoftPassword = (meta.MicrosoftPassword ?? string.Empty).Trim();
         PersistDevices(force: true);
         return GetDevice(deviceId);
     }
@@ -550,10 +566,13 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                     Tag = d.Tag,
                     Department = d.Department,
                     Notes = d.Notes,
+                    AssignedUser = d.AssignedUser,
                     PreviousUser = d.PreviousUser,
                     UserEmail = d.UserEmail,
                     AccountType = d.AccountType,
                     PhysicalLocation = d.PhysicalLocation,
+                    MicrosoftAccount = d.MicrosoftAccount,
+                    MicrosoftPassword = d.MicrosoftPassword,
                     RustDeskInstalled = d.RustDeskInstalled || (d.LatestInventory?.RustDeskInstalled ?? false),
                     RustDeskPassword = d.RustDeskPassword,
                     RustDeskStatusMessage = d.RustDeskStatusMessage,

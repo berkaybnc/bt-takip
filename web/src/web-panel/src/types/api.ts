@@ -55,6 +55,7 @@ export interface HardwareInventory {
   serialNumber?: string;
   biosVersion?: string;
   gpuModel?: string;
+  chassisType?: string;
   virtualizationType?: string;
   domainName?: string;
   activeUser: string;
@@ -84,10 +85,13 @@ export interface DeviceSummary {
   tag?: string;
   department?: string;
   notes?: string;
+  assignedUser?: string;
   previousUser?: string;
   userEmail?: string;
   accountType?: string;
   physicalLocation?: string;
+  microsoftAccount?: string;
+  microsoftPassword?: string;
   rustDeskInstalled?: boolean;
   rustDeskPassword?: string | null;
   rustDeskStatusMessage?: string | null;

@@ -168,10 +168,13 @@ export function AgentDetailView({
   const [tag, setTag] = useState(device.tag ?? "");
   const [department, setDepartment] = useState(device.department ?? "");
   const [notes, setNotes] = useState(device.notes ?? "");
+  const [assignedUser, setAssignedUser] = useState(device.assignedUser ?? "");
   const [previousUser, setPreviousUser] = useState(device.previousUser ?? "");
   const [userEmail, setUserEmail] = useState(device.userEmail ?? "");
   const [accountType, setAccountType] = useState(device.accountType ?? "");
   const [physicalLocation, setPhysicalLocation] = useState(device.physicalLocation ?? "");
+  const [microsoftAccount, setMicrosoftAccount] = useState(device.microsoftAccount ?? "");
+  const [microsoftPassword, setMicrosoftPassword] = useState(device.microsoftPassword ?? "");
   const [metaSaved, setMetaSaved] = useState("");
   const [assignedToken, setAssignedToken] = useState(device.customerToken ?? "");
   const [companySaved, setCompanySaved] = useState("");
@@ -181,10 +184,13 @@ export function AgentDetailView({
     setTag(device.tag ?? "");
     setDepartment(device.department ?? "");
     setNotes(device.notes ?? "");
+    setAssignedUser(device.assignedUser ?? "");
     setPreviousUser(device.previousUser ?? "");
     setUserEmail(device.userEmail ?? "");
     setAccountType(device.accountType ?? "");
     setPhysicalLocation(device.physicalLocation ?? "");
+    setMicrosoftAccount(device.microsoftAccount ?? "");
+    setMicrosoftPassword(device.microsoftPassword ?? "");
   }, [device.deviceId, device.customerToken]);
 
   const saveCompany = async () => {
@@ -243,7 +249,18 @@ export function AgentDetailView({
     const res = await authFetch(`${apiBase}/api/devices/${device.deviceId}/meta`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tag, department, notes, previousUser, userEmail, accountType, physicalLocation })
+      body: JSON.stringify({
+        tag,
+        department,
+        notes,
+        assignedUser,
+        previousUser,
+        userEmail,
+        accountType,
+        physicalLocation,
+        microsoftAccount,
+        microsoftPassword
+      })
     });
     if (res.ok) {
       setMetaSaved("Kaydedildi");
@@ -468,12 +485,8 @@ export function AgentDetailView({
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
                 <div>
-                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Etiket ({tag.length}/30)</div>
-                  <input maxLength={30} value={tag} onChange={(e) => setTag(e.target.value)} placeholder="Örn. Muhasebe-PC" className="input-dark" style={{ width: "100%" }} />
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Departman</div>
-                  <input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="Örn. AR-GE / Satış" className="input-dark" style={{ width: "100%" }} />
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Kullanıcı (Ad Soyad — Manuel)</div>
+                  <input value={assignedUser} onChange={(e) => setAssignedUser(e.target.value)} placeholder="Örn. Ahmet Demir" className="input-dark" style={{ width: "100%" }} />
                 </div>
                 <div>
                   <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Eski Kullanıcı</div>
@@ -484,12 +497,35 @@ export function AgentDetailView({
                   <input value={physicalLocation} onChange={(e) => setPhysicalLocation(e.target.value)} placeholder="Örn. Merkez 2. Kat / Fabrika" className="input-dark" style={{ width: "100%" }} />
                 </div>
                 <div>
-                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Mail</div>
-                  <input value={userEmail} onChange={(e) => setUserEmail(e.target.value)} placeholder="Örn. kullanici@firma.com" className="input-dark" style={{ width: "100%" }} />
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Departman</div>
+                  <input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="Örn. AR-GE / Satış" className="input-dark" style={{ width: "100%" }} />
                 </div>
                 <div>
-                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Hesap Türü</div>
-                  <input value={accountType} onChange={(e) => setAccountType(e.target.value)} placeholder="Örn. Microsoft 365 / Exchange / Yerel" className="input-dark" style={{ width: "100%" }} />
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Kullanıcı Maili</div>
+                  <input value={userEmail} onChange={(e) => setUserEmail(e.target.value)} placeholder="Örn. ahmet@firma.com" className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Mail Hesap Türü (POP / IMAP)</div>
+                  <select value={accountType} onChange={(e) => setAccountType(e.target.value)} className="input-dark" style={{ width: "100%" }}>
+                    <option value="">Seçiniz...</option>
+                    <option value="IMAP">IMAP</option>
+                    <option value="POP3">POP3</option>
+                    <option value="Exchange / M365">Exchange / Microsoft 365</option>
+                    <option value="Webmail">Webmail</option>
+                    <option value="Diğer">Diğer</option>
+                  </select>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Microsoft Hesabı (Lisans)</div>
+                  <input value={microsoftAccount} onChange={(e) => setMicrosoftAccount(e.target.value)} placeholder="Örn. office1@firma.com" className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Microsoft Hesap Şifresi</div>
+                  <input value={microsoftPassword} onChange={(e) => setMicrosoftPassword(e.target.value)} placeholder="Hesap şifresi" className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Etiket ({tag.length}/30)</div>
+                  <input maxLength={30} value={tag} onChange={(e) => setTag(e.target.value)} placeholder="Örn. Muhasebe-PC" className="input-dark" style={{ width: "100%" }} />
                 </div>
               </div>
               <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Notlar</div>

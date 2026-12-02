@@ -192,6 +192,7 @@ public sealed class SystemInventoryCollector
             SerialNumber = GetSerialNumber(),
             BiosVersion = GetBiosVersion(),
             GpuModel = GetGpuModel(),
+            ChassisType = DetectChassisType(osName),
             VirtualizationType = GetVirtualizationType(),
             DomainName = Environment.UserDomainName,
             ActiveUser = Environment.UserName,
@@ -690,6 +691,44 @@ public sealed class SystemInventoryCollector
         return "Bilinmiyor";
     }
 
+    private static string DetectChassisType(string osName)
+    {
+        try
+        {
+            if (osName.Contains("Server", StringComparison.OrdinalIgnoreCase))
+                return "Sunucu";
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                var model = GetHardwareModel();
+                return model.Contains("Book", StringComparison.OrdinalIgnoreCase) ? "Laptop" : "Masaüstü";
+            }
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var raw = RunShellCommand("powershell",
+                    "-NoProfile -NonInteractive -Command \"$c = (Get-CimInstance Win32_SystemEnclosure -ErrorAction SilentlyContinue).ChassisTypes; if ($c) { ($c -join ',') } else { if (Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue) { '9' } else { '3' } }\"").Trim();
+
+                var codes = raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var laptopCodes = new HashSet<string> { "8", "9", "10", "11", "12", "14", "18", "21", "30", "31", "32" };
+                var serverCodes = new HashSet<string> { "17", "23", "28", "29" };
+                if (codes.Any(serverCodes.Contains)) return "Sunucu";
+                if (codes.Any(laptopCodes.Contains)) return "Laptop";
+                return "Masaüstü";
+            }
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && File.Exists("/sys/class/dmi/id/chassis_type"))
+            {
+                var code = File.ReadAllText("/sys/class/dmi/id/chassis_type").Trim();
+                if (code is "8" or "9" or "10" or "11" or "14" or "30" or "31" or "32") return "Laptop";
+                if (code is "17" or "23") return "Sunucu";
+                return "Masaüstü";
+            }
+        }
+        catch { }
+        return "Masaüstü";
+    }
+
     private static string GetVirtualizationType()
     {
         var model = GetHardwareModel();
@@ -794,8 +833,9 @@ public sealed class SystemInventoryCollector
         }
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            var raw = RunShellCommand("powershell", "-NoProfile -Command \"(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Select-Object -First 1).displayName\"").Trim();
-            return string.IsNullOrWhiteSpace(raw) ? "Tespit Edilemedi" : raw;
+            var raw = RunShellCommand("powershell",
+                "-NoProfile -NonInteractive -Command \"$avs = Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | ForEach-Object { $_.displayName.Trim() } | Where-Object { $_ } | Select-Object -Unique; if ($avs) { $avs -join ' + ' }\"").Trim();
+            return string.IsNullOrWhiteSpace(raw) ? "Windows Defender" : raw;
         }
         return "Tespit Edilemedi";
     }
