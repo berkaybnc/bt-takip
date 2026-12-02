@@ -1765,9 +1765,9 @@ app.MapPost("/api/devices/{deviceId}/speedtest", async (string deviceId, HttpCon
 
 app.MapPost("/api/devices/{deviceId}/update-agent", async (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store, IHubContext<AgentHub, IAgentClient> hub) =>
 {
-    var (user, scope) = ResolveScope(ctx, auth);
+    var (user, _) = ResolveScope(ctx, auth);
     if (user is null) return Results.Unauthorized();
-    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)) return Results.Forbid();
     var connId = store.GetOnlineConnectionId(deviceId);
     if (string.IsNullOrWhiteSpace(connId))
         return Results.BadRequest(new { error = "Cihaz çevrimdışı." });
@@ -1779,6 +1779,7 @@ app.MapPost("/api/devices/update-all-agents", async (HttpContext ctx, string? cu
 {
     var (user, scope) = ResolveScope(ctx, auth, customerToken);
     if (user is null) return Results.Unauthorized();
+    if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)) return Results.Forbid();
     var onlineDevices = store.GetDeviceSummaries(scope).Where(d => d.IsOnline).ToList();
     var count = 0;
     foreach (var dev in onlineDevices)
