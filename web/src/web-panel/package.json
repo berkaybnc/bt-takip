@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@types/leaflet": "^1.9.23",
+    "exceljs": "^4.4.0",
     "leaflet": "^1.9.4",
     "next": "^15.2.0",
     "react": "^19.0.0",

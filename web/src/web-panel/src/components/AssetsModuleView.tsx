@@ -601,12 +601,43 @@ export function AssetsModuleView({
       // ===== 3. SEKME: Microsoft Giriş Bilgileri =====
       const msHeaders = ["HESAP ADI", "ŞİFRE"];
 
-      downloadMultiSheetExcel("firma-tam-envanteri.xlsx", [
-        { name: "Bilgisayarlar", headers: pcHeaders, rows: pcRows },
-        { name: "Lisanslar", headers: licHeaders, rows: licRows },
+      const cadStatusOptions = ["Var (Lisanslı)", "Var (Lisanssız)", "Yok"];
+      const pcDropdowns = [
+        { colIndex: 6, options: ["IMAP", "POP3", "Exchange / M365", "Webmail", "Kullanılmıyor"] }, // Hesap Türü
+        { colIndex: 7, options: ["Laptop", "Masaüstü", "Sunucu", "All-in-One"] }, // PC Tipi
+        { colIndex: 10, options: ["Windows 11 Pro", "Windows 11 Home", "Windows 10 Pro", "Windows 10 Home", "Windows Server 2022", "macOS", "Linux"] }, // İşletim Sistemi
+        {
+          colIndex: 11,
+          options: [
+            "Office İş 2010",
+            "Office İş 2016",
+            "Office İş 2019",
+            "Office İş 2021",
+            "Office İş 2024",
+            "Office Pro Plus 2016",
+            "Office Pro Plus 2019",
+            "Office Pro Plus 2021",
+            "Office Standart 2016",
+            "Office 365",
+            "Webmail",
+            "Kullanılmıyor"
+          ]
+        }, // Office
+        { colIndex: 12, options: ["Windows Defender", "Windows Defender + ESET", "Windows Defender + Kaspersky", "Windows Defender + Bitdefender", "Windows Defender + Sophos", "Yok"] }, // Antivirüs
+        ...[14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].map((idx) => ({ colIndex: idx, options: cadStatusOptions }))
+      ];
+
+      const licDropdowns = [
+        { colIndex: 3, options: ["OEM", "Kutu / Retail", "Dijital / ESD", "Yıllık Abonelik", "Kurumsal / Volume", "Windows OS"] }, // Lisans Tipi
+        { colIndex: 4, options: ["Kutu", "Klasör", "Mail", "Bulut", "Cihaz Üzerinde"] } // Saklandığı Yer
+      ];
+
+      void downloadMultiSheetExcel("firma-tam-envanteri.xlsx", [
+        { name: "Bilgisayarlar", headers: pcHeaders, rows: pcRows, dropdowns: pcDropdowns },
+        { name: "Lisanslar", headers: licHeaders, rows: licRows, dropdowns: licDropdowns },
         { name: "Microsoft Giriş Bilgileri", headers: msHeaders, rows: msRows }
       ]);
-      flash("3 sekmeli Tam Envanter Excel'i indirildi");
+      flash("Açılır listeli 3 sekmeli Envanter Excel'i indirildi");
     };
 
     const submitAsset = async (e: React.FormEvent) => {
