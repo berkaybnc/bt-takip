@@ -53,6 +53,7 @@ public sealed record HardwareInventoryDto
     public string CpuModel { get; init; } = string.Empty;
     public int CpuCores { get; init; }
     public long TotalRamMb { get; init; }
+    public string RamType { get; init; } = string.Empty; // DDR3 | DDR4 | DDR5 | LPDDR5
     public string Manufacturer { get; init; } = string.Empty;
     public string Model { get; init; } = string.Empty;
     public string SerialNumber { get; init; } = string.Empty;

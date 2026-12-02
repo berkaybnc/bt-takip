@@ -187,6 +187,7 @@ public sealed class SystemInventoryCollector
             CpuModel = GetCpuModel(),
             CpuCores = Environment.ProcessorCount,
             TotalRamMb = GetTotalRamMb(),
+            RamType = GetRamType(),
             Manufacturer = GetManufacturer(),
             Model = GetHardwareModel(),
             SerialNumber = GetSerialNumber(),
@@ -740,7 +741,13 @@ public sealed class SystemInventoryCollector
 
     private static string GetCpuModel()
     {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var wmiName = RunShellCommand("powershell",
+                "-NoProfile -NonInteractive -Command \"$n = (Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1).Name; if (-not $n) { $n = (Get-ItemProperty 'HKLM:\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0' -Name ProcessorNameString -ErrorAction SilentlyContinue).ProcessorNameString }; $n\"").Trim();
+            if (!string.IsNullOrWhiteSpace(wmiName)) return wmiName;
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
         {
             var brand = RunShellCommand("sysctl", "-n machdep.cpu.brand_string").Trim();
             if (!string.IsNullOrWhiteSpace(brand)) return brand;
@@ -761,7 +768,14 @@ public sealed class SystemInventoryCollector
     {
         try
         {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var raw = RunShellCommand("powershell",
+                    "-NoProfile -NonInteractive -Command \"(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Measure-Object -Property Capacity -Sum).Sum\"").Trim();
+                if (long.TryParse(raw, out var physBytes) && physBytes > 0)
+                    return physBytes / (1024 * 1024);
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
                 var raw = RunShellCommand("sysctl", "-n hw.memsize").Trim();
                 if (long.TryParse(raw, out var bytes) && bytes > 0)
@@ -782,6 +796,34 @@ public sealed class SystemInventoryCollector
         catch
         {
             return 0;
+        }
+    }
+
+    private static string GetRamType()
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return string.Empty;
+        try
+        {
+            var raw = RunShellCommand("powershell",
+                "-NoProfile -NonInteractive -Command \"(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object -First 1).SMBIOSMemoryType\"").Trim();
+            return raw switch
+            {
+                "20" => "DDR",
+                "21" => "DDR2",
+                "24" => "DDR3",
+                "26" => "DDR4",
+                "27" => "LPDDR",
+                "28" => "LPDDR2",
+                "29" => "LPDDR3",
+                "30" => "LPDDR4",
+                "34" => "DDR5",
+                "35" => "LPDDR5",
+                _ => string.Empty
+            };
+        }
+        catch
+        {
+            return string.Empty;
         }
     }
 

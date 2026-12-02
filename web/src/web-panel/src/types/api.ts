@@ -50,6 +50,7 @@ export interface HardwareInventory {
   cpuModel: string;
   cpuCores: number;
   totalRamMb: number;
+  ramType?: string;
   manufacturer?: string;
   model?: string;
   serialNumber?: string;

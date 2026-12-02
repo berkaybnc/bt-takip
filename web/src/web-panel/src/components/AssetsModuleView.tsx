@@ -217,12 +217,24 @@ export function AssetsModuleView({
 
       const compactCpu = (raw?: string): string => {
         if (!raw) return "";
+        if (/Family\s+\d+\s+Model\s+\d+/i.test(raw)) return "";
         return raw
           .replace(/\b\d+(th|nd|rd|st)\s+Gen\b/gi, "")
           .replace(/Intel\(R\)\s*Core\(TM\)/gi, "")
+          .replace(/\b\d+-Core\b/gi, "")
           .replace(/Intel\(R\)|AMD|Core\(TM\)|Processor|CPU\s*@.*$|with\s+Radeon.*$|\(R\)|\(TM\)/gi, "")
           .replace(/\s+/g, " ")
           .trim();
+      };
+
+      const compactRam = (totalRamMb?: number, ramType?: string): string => {
+        if (!totalRamMb || totalRamMb <= 0) return "";
+        let gb = Math.round(totalRamMb / 1024);
+        // Snap hardware-reserved OS RAM to physical stick size (e.g. 15 -> 16, 31 -> 32, 7 -> 8)
+        const std = [4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256];
+        const snapped = std.find((s) => Math.abs(s - gb) <= 1);
+        if (snapped) gb = snapped;
+        return ramType ? `${gb}GB ${ramType}` : `${gb}GB`;
       };
 
       const compactGpu = (raw?: string): string => {
@@ -392,11 +404,11 @@ export function AssetsModuleView({
           ? [
               compactCpu(inv.cpuModel),
               compactGpu(inv.gpuModel),
-              inv.totalRamMb > 0 ? `${Math.round(inv.totalRamMb / 1024)}GB` : "",
+              compactRam(inv.totalRamMb, inv.ramType),
               compactDisks(inv.disks)
             ]
               .filter(Boolean)
-              .join("-")
+              .join(" ")
           : "-";
 
         const ipLoc = d?.location ? [d.location.city, d.location.country].filter(Boolean).join(", ") : "";

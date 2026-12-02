@@ -205,9 +205,14 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
             OsLicenseStatus = KeepBest(incoming.OsLicenseStatus, existing.OsLicenseStatus),
             OfficeLicenseInfo = KeepBest(incoming.OfficeLicenseInfo, existing.OfficeLicenseInfo),
             Architecture = KeepBest(incoming.Architecture, existing.Architecture),
-            CpuModel = KeepBest(incoming.CpuModel, existing.CpuModel),
+            CpuModel = KeepBest(
+                incoming.CpuModel,
+                existing.CpuModel.Contains("Family ", StringComparison.OrdinalIgnoreCase) && existing.CpuModel.Contains("Stepping ", StringComparison.OrdinalIgnoreCase)
+                    ? string.Empty
+                    : existing.CpuModel),
             CpuCores = incoming.CpuCores > 0 ? incoming.CpuCores : existing.CpuCores,
             TotalRamMb = incoming.TotalRamMb > 0 ? incoming.TotalRamMb : existing.TotalRamMb,
+            RamType = KeepBest(incoming.RamType, existing.RamType),
             Manufacturer = KeepBest(incoming.Manufacturer, existing.Manufacturer),
             Model = KeepBest(incoming.Model, existing.Model),
             SerialNumber = KeepBest(incoming.SerialNumber, existing.SerialNumber),
