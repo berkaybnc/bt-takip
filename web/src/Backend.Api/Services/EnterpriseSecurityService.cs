@@ -9,14 +9,7 @@ public sealed class EnterpriseSecurityService
 {
     private readonly ConcurrentDictionary<string, string> _totpSecrets = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<RansomwareAlertDto> _ransomwareAlerts = new();
-
-    private static readonly (string Keyword, string CveId, string Severity, string Summary, string Remediation)[] KnownCveRules =
-    [
-        ("Java", "CVE-2024-21147", "High", "Eski Java Runtime sürümü uzaktan kod çalıştırma riski taşıyabilir.", "JRE/JDK'yı en güncel LTS sürümüne yükseltin."),
-        ("WinRAR", "CVE-2023-38831", "Critical", "WinRAR arşiv işleme zafiyeti.", "WinRAR 6.23 veya üzeri sürüme güncelleyin."),
-        ("OpenSSL", "CVE-2024-5535", "High", "OpenSSL bellek okuma zafiyeti.", "OpenSSL 3.0.14+ sürümüne güncelleyin."),
-        ("Chrome", "CVE-2024-7971", "High", "Tarayıcı V8 motoru güvenlik açığı kontrolü önerilir.", "Google Chrome otomatik güncellemelerini doğrulayın.")
-    ];
+    private readonly CveCatalogService _cveCatalog;
 
     // --- RFC 6238 TOTP 2FA ---
     public TwoFactorSetupDto SetupTwoFactor(string email)
@@ -54,45 +47,30 @@ public sealed class EnterpriseSecurityService
         _totpSecrets.TryGetValue(email, out var secret) && VerifyCodeWithSecret(secret, code);
 
     // --- CVE & Compliance Audit ---
-    public ComplianceReportDto EvaluateCompliance(DeviceSummaryDto device)
+    public ComplianceReportDto EvaluateCompliance(DeviceSummaryDto device, CvssPreferencesRecord? prefs = null)
     {
         var avOk = !string.IsNullOrWhiteSpace(device.AntivirusStatus) &&
                    !device.AntivirusStatus.Contains("Disabled", StringComparison.OrdinalIgnoreCase) &&
                    !device.AntivirusStatus.Contains("Off", StringComparison.OrdinalIgnoreCase) &&
+                   !device.AntivirusStatus.Contains("Tespit Edilemedi", StringComparison.OrdinalIgnoreCase) &&
                    !device.AntivirusStatus.Contains("Unknown", StringComparison.OrdinalIgnoreCase);
         var fwOk = !string.IsNullOrWhiteSpace(device.FirewallStatus) &&
                    !device.FirewallStatus.Contains("Disabled", StringComparison.OrdinalIgnoreCase) &&
                    !device.FirewallStatus.Contains("Off", StringComparison.OrdinalIgnoreCase) &&
                    !device.FirewallStatus.Contains("Kapalı", StringComparison.OrdinalIgnoreCase) &&
                    !device.FirewallStatus.Contains("Unknown", StringComparison.OrdinalIgnoreCase);
-        var findings = new List<CveFindingDto>();
 
-        if (device.LatestInventory is not null)
-        {
-            foreach (var sw in device.LatestInventory.InstalledSoftware)
-            {
-                foreach (var rule in KnownCveRules)
-                {
-                    if (sw.Name.Contains(rule.Keyword, StringComparison.OrdinalIgnoreCase))
-                    {
-                        findings.Add(new CveFindingDto
-                        {
-                            CveId = rule.CveId,
-                            SoftwareName = sw.Name,
-                            InstalledVersion = sw.Version,
-                            Severity = rule.Severity,
-                            Summary = rule.Summary,
-                            Remediation = rule.Remediation
-                        });
-                    }
-                }
-            }
-        }
+        var findings = device.LatestInventory is not null
+            ? _cveCatalog.ScanInstalledSoftware(device.LatestInventory.InstalledSoftware, prefs)
+            : [];
 
         var score = 100;
-        if (!avOk) score -= 35;
-        if (!fwOk) score -= 25;
-        score -= Math.Min(40, findings.Count * 10);
+        if (!avOk) score -= 30;
+        if (!fwOk) score -= 20;
+        var critCount = findings.Count(f => f.Severity.Equals("Critical", StringComparison.OrdinalIgnoreCase));
+        var highCount = findings.Count(f => f.Severity.Equals("High", StringComparison.OrdinalIgnoreCase));
+        var otherCount = findings.Count - critCount - highCount;
+        score -= Math.Min(50, critCount * 15 + highCount * 8 + otherCount * 3);
 
         return new ComplianceReportDto
         {
@@ -109,8 +87,9 @@ public sealed class EnterpriseSecurityService
     // --- Ransomware Protection ---
     private const string RansomwareFile = "ransomware-alerts.json";
 
-    public EnterpriseSecurityService()
+    public EnterpriseSecurityService(CveCatalogService cveCatalog)
     {
+        _cveCatalog = cveCatalog;
         foreach (var a in PersistentStoreHelper.Load<List<RansomwareAlertDto>>(RansomwareFile) ?? [])
             _ransomwareAlerts.Enqueue(a);
     }

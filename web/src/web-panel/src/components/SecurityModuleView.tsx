@@ -65,6 +65,14 @@ export function SecurityModuleView({
   const [showRansomInfo, setShowRansomInfo] = useState(true);
   const [reports, setReports] = useState<ComplianceReport[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [cveStats, setCveStats] = useState<{
+    curatedRuleCount: number;
+    cisaKevCount: number;
+    totalCatalogSize: number;
+    lastSyncUtc?: string | null;
+    status: string;
+  } | null>(null);
+  const [syncingCve, setSyncingCve] = useState(false);
   const [showSelectScanModal, setShowSelectScanModal] = useState(false);
   const [selectedScanIds, setSelectedScanIds] = useState<string[]>([]);
   const [cvssTab, setCvssTab] = useState<"overview" | "software" | "device">("overview");
@@ -107,7 +115,27 @@ export function SecurityModuleView({
         .then((d) => d && setPrefs(d))
         .catch(() => {});
     }
+    if (mode === "compliance" || mode === "cvss") {
+      authFetch(`${apiBase}/api/compliance/catalog-stats`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => d && setCveStats(d))
+        .catch(() => {});
+    }
   }, [apiBase, mode, scopeQs]);
+
+  const refreshCveDb = async () => {
+    setSyncingCve(true);
+    try {
+      const r = await authFetch(`${apiBase}/api/compliance/refresh-cve-db`, { method: "POST" });
+      if (r.ok) {
+        const res = await r.json();
+        if (res.stats) setCveStats(res.stats);
+        flash(res.message || "CVE veritabanı güncellendi");
+      }
+    } finally {
+      setSyncingCve(false);
+    }
+  };
 
   const scanDevices = async (targetIds: string[]) => {
     setScanning(true);
@@ -389,6 +417,30 @@ export function SecurityModuleView({
             <span style={{ color: "#facc15" }}>60–74: İyileştirme Gerekli</span>
             <span style={{ color: "#f87171" }}>0–59: Kritik Risk</span>
           </div>
+        </div>
+
+        <div className="card" style={{ padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div style={{ fontSize: 12.5, color: "#d4d4d8" }}>
+            <strong style={{ color: "#60a5fa" }}>🛡️ CVE Veritabanı:</strong>{" "}
+            {cveStats ? (
+              <>
+                <strong>{cveStats.totalCatalogSize.toLocaleString("tr-TR")}</strong> zafiyet kuralı{" "}
+                <span style={{ color: "#a1a1aa" }}>
+                  (CISA KEV: {cveStats.cisaKevCount.toLocaleString("tr-TR")} aktif istismar + {cveStats.curatedRuleCount} sürüm kontrollü kurumsal yazılım)
+                </span>
+                {cveStats.lastSyncUtc && (
+                  <span style={{ color: "#71717a", marginLeft: 8 }}>
+                    • Son güncelleme: {new Date(cveStats.lastSyncUtc).toLocaleString("tr-TR")}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span style={{ color: "#a1a1aa" }}>Yükleniyor...</span>
+            )}
+          </div>
+          <button disabled={syncingCve} onClick={refreshCveDb} className="btn-dark" style={{ fontSize: 12 }}>
+            {syncingCve ? "⏳ Güncelleniyor..." : "🔄 CVE DB Güncelle"}
+          </button>
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 10 }}>

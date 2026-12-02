@@ -18,7 +18,9 @@ builder.Services.AddSingleton<DeviceStore>();
 builder.Services.AddSingleton<RemoteSessionManager>();
 builder.Services.AddSingleton<CredentialVaultService>();
 builder.Services.AddSingleton<AssetManagementService>();
+builder.Services.AddSingleton<CveCatalogService>();
 builder.Services.AddSingleton<EnterpriseSecurityService>();
+builder.Services.AddHostedService<CveCatalogRefreshBackgroundService>();
 builder.Services.AddSingleton<AgentSettingsService>();
 builder.Services.AddSingleton<GeoLocationService>();
 builder.Services.AddSingleton<EmployeeActivityService>();
@@ -1037,12 +1039,28 @@ app.MapGet("/api/security/events", (HttpContext ctx, string? customerToken, Auth
     return Results.Ok(list);
 });
 
-app.MapGet("/api/compliance/cve/{deviceId}", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store, EnterpriseSecurityService sec) =>
+app.MapGet("/api/compliance/cve/{deviceId}", (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store, EnterpriseSecurityService sec, OperationsStoreService ops) =>
 {
     var (user, scope) = ResolveScope(ctx, auth);
     if (user is null) return Results.Unauthorized();
     var device = store.GetDevice(deviceId, scope);
-    return device is null ? Results.NotFound() : Results.Ok(sec.EvaluateCompliance(device));
+    if (device is null) return Results.NotFound();
+    var prefs = ops.GetCvssPrefs(device.CustomerToken);
+    return Results.Ok(sec.EvaluateCompliance(device, prefs));
+});
+
+app.MapGet("/api/compliance/catalog-stats", (HttpContext ctx, AuthService auth, CveCatalogService catalog) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : Results.Ok(catalog.GetStats());
+});
+
+app.MapPost("/api/compliance/refresh-cve-db", async (HttpContext ctx, AuthService auth, CveCatalogService catalog) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    var (ok, count, msg) = await catalog.RefreshCisaKevAsync();
+    return Results.Ok(new { ok, count, message = msg, stats = catalog.GetStats() });
 });
 
 // --- Tickets, Assets, Warranties, Licenses, Vault ---
