@@ -168,13 +168,15 @@ public sealed class SystemInventoryCollector
         var networks = CollectNetworkInterfaces();
         var software = CollectInstalledSoftware();
 
+        var (osName, osVersion) = GetOsNameAndVersion();
+
         return new HardwareInventoryDto
         {
             DeviceId = _deviceId,
             RemoteId = _remoteId,
             Hostname = Environment.MachineName,
-            OsName = GetOsFriendlyName(),
-            OsVersion = RuntimeInformation.OSDescription,
+            OsName = osName,
+            OsVersion = osVersion,
             OsProductKey = GetOsProductKey(),
             Architecture = RuntimeInformation.OSArchitecture.ToString(),
             CpuModel = GetCpuModel(),
@@ -417,12 +419,93 @@ public sealed class SystemInventoryCollector
         return "-";
     }
 
-    private static string GetOsFriendlyName()
+    private static (string OsName, string OsVersion) GetOsNameAndVersion()
     {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "Windows";
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return "macOS";
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return "Linux";
-        return "Unknown OS";
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                const string psOs =
+                    "$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue;" +
+                    "$reg = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion' -ErrorAction SilentlyContinue;" +
+                    "$cap = if ($os -and $os.Caption) { $os.Caption.Trim() } elseif ($reg -and $reg.ProductName) { $reg.ProductName.Trim() } else { 'Windows' };" +
+                    "$cap = $cap -replace '^Microsoft\\s+', '';" +
+                    "$bld = if ($os -and $os.BuildNumber) { [int]$os.BuildNumber } elseif ($reg -and $reg.CurrentBuildNumber) { [int]$reg.CurrentBuildNumber } else { 0 };" +
+                    "if ($bld -ge 22000 -and $cap -match 'Windows 10') { $cap = $cap -replace 'Windows 10', 'Windows 11' };" +
+                    "$dv = if ($reg -and $reg.DisplayVersion) { $reg.DisplayVersion.Trim() } else { '' };" +
+                    "Write-Output ($cap + '|' + $dv + '|' + $bld)";
+
+                var raw = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psOs}\"").Trim();
+                var parts = raw.Split('|');
+                var caption = parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]) ? parts[0].Trim() : string.Empty;
+                var displayVer = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+                var buildStr = parts.Length > 2 ? parts[2].Trim() : string.Empty;
+
+                if (string.IsNullOrWhiteSpace(caption))
+                {
+                    var build = Environment.OSVersion.Version.Build;
+                    caption = build >= 22000 ? "Windows 11" : "Windows 10";
+                    buildStr = build.ToString();
+                }
+
+                var versionLabel = !string.IsNullOrWhiteSpace(displayVer) && !string.IsNullOrWhiteSpace(buildStr)
+                    ? $"{displayVer} (Build {buildStr})"
+                    : (!string.IsNullOrWhiteSpace(buildStr) ? $"Build {buildStr}" : RuntimeInformation.OSDescription);
+
+                return (caption, versionLabel);
+            }
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                var prodVer = RunShellCommand("sw_vers", "-productVersion").Trim();
+                var buildVer = RunShellCommand("sw_vers", "-buildVersion").Trim();
+                if (!string.IsNullOrWhiteSpace(prodVer))
+                {
+                    var majorStr = prodVer.Split('.').FirstOrDefault() ?? "";
+                    var codename = majorStr switch
+                    {
+                        "26" => "Tahoe",
+                        "15" => "Sequoia",
+                        "14" => "Sonoma",
+                        "13" => "Ventura",
+                        "12" => "Monterey",
+                        "11" => "Big Sur",
+                        "10" => "Catalina",
+                        _ => ""
+                    };
+                    var name = string.IsNullOrWhiteSpace(codename)
+                        ? $"macOS {prodVer}"
+                        : $"macOS {prodVer} ({codename})";
+                    var ver = string.IsNullOrWhiteSpace(buildVer)
+                        ? prodVer
+                        : $"{prodVer} (Build {buildVer})";
+                    return (name, ver);
+                }
+                return ("macOS", RuntimeInformation.OSDescription);
+            }
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                if (File.Exists("/etc/os-release"))
+                {
+                    var pretty = File.ReadLines("/etc/os-release")
+                        .FirstOrDefault(l => l.StartsWith("PRETTY_NAME=", StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrWhiteSpace(pretty))
+                    {
+                        var val = pretty.Split('=', 2)[1].Trim().Trim('"');
+                        if (!string.IsNullOrWhiteSpace(val))
+                            return (val, RuntimeInformation.OSDescription);
+                    }
+                }
+                return ("Linux", RuntimeInformation.OSDescription);
+            }
+        }
+        catch { }
+
+        return (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "Windows"
+            : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "macOS"
+            : RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? "Linux"
+            : "Unknown OS", RuntimeInformation.OSDescription);
     }
 
     private static string GetManufacturer()

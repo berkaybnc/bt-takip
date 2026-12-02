@@ -345,7 +345,21 @@ export function AgentDetailView({
               <DetailRow label="Bilgisayar Adı" value={device.hostname} />
               <DetailRow label="Aktif Kullanıcı" value={device.activeUser} />
               <DetailRow label="Domain / Çalışma Grubu" value={inv?.domainName || "-"} />
-              <DetailRow label="İşletim Sistemi" value={`${device.osName} — ${inv?.osVersion ?? ""}`} />
+              <DetailRow
+                label="İşletim Sistemi"
+                value={(() => {
+                  const n = (device.osName || "").trim();
+                  const v = (inv?.osVersion || "").trim();
+                  if (n.toLowerCase() === "windows") {
+                    const m = v.match(/10\.0\.(\d{5})/);
+                    if (m) {
+                      const b = parseInt(m[1], 10);
+                      return b >= 22000 ? `Windows 11 (Build ${b})` : `Windows 10 (Build ${b})`;
+                    }
+                  }
+                  return v ? `${n} — ${v}` : n || "-";
+                })()}
+              />
               <DetailRow label="OS Ürün Anahtarı" value={inv?.osProductKey || "-"} mono />
               <DetailRow label="Üretici / Model" value={`${inv?.manufacturer || "-"} / ${inv?.model || "-"}`} />
               <DetailRow label="Donanım Seri Numarası" value={inv?.serialNumber || "-"} mono />

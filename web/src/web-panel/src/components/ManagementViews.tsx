@@ -12,6 +12,32 @@ import {
   WarrantyRecord
 } from "../types/api";
 
+function formatPlatformLabel(osName?: string, osVersion?: string): string {
+  const rawName = (osName ?? "").trim();
+  const rawVer = (osVersion ?? "").trim();
+  const lower = `${rawName} ${rawVer}`.toLowerCase();
+
+  if (lower.includes("windows")) {
+    if (/windows\s*(11|10|server)/i.test(rawName)) {
+      const displayVer = rawVer.match(/\b(2[0-9]H[12])\b/i)?.[1];
+      return `⊞ ${rawName}${displayVer ? ` ${displayVer}` : ""}`;
+    }
+    const buildMatch = rawVer.match(/10\.0\.(\d{5})/);
+    if (buildMatch) {
+      const build = parseInt(buildMatch[1], 10);
+      return build >= 22000 ? `⊞ Windows 11 (Build ${build})` : `⊞ Windows 10 (Build ${build})`;
+    }
+    return `⊞ ${rawName || "Windows"}`;
+  }
+
+  if (lower.includes("mac") || lower.includes("darwin")) {
+    if (/macos\s+\d/i.test(rawName)) return ` ${rawName}`;
+    return ` ${rawName || "macOS"}`;
+  }
+
+  return `🐧 ${rawName || "Linux"}`;
+}
+
 function formatRelativeTime(iso: string): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
   if (diffSec < 60) return `${diffSec}sn önce`;
@@ -301,8 +327,8 @@ export function AgentsListView({
                     <td style={{ padding: "10px 8px", fontFamily: "monospace", color: "#60a5fa", fontSize: 12 }}>
                       {d.agentVersion}
                     </td>
-                    <td style={{ padding: "10px 8px", color: "#d4d4d8", whiteSpace: "nowrap" }}>
-                      {d.osName === "Windows" ? "⊞ Win" : d.osName === "macOS" ? " Mac" : "🐧 Linux"}
+                    <td style={{ padding: "10px 8px", color: "#d4d4d8", whiteSpace: "nowrap", fontSize: 12 }}>
+                      {formatPlatformLabel(d.osName, d.latestInventory?.osVersion)}
                     </td>
                     <td style={{ padding: "10px 10px", whiteSpace: "nowrap" }}>
                       <button
