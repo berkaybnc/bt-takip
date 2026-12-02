@@ -165,6 +165,12 @@ export default function ControlPanelPage() {
       return;
     }
 
+    // Wake RustDesk in background on target device via its online agent before launching local client
+    const matchedDevice = devices.find((d) => d.remoteId.replace(/\s+/g, "").trim() === cleanId || d.hostname === hostname);
+    if (matchedDevice?.isOnline) {
+      authFetch(`${API_BASE}/api/devices/${encodeURIComponent(matchedDevice.deviceId)}/rustdesk/wake`, { method: "POST" }).catch(() => {});
+    }
+
     try {
       await navigator.clipboard?.writeText(password ? password : cleanId);
     } catch {

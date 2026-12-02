@@ -18,6 +18,7 @@ public interface IAgentClient
     Task RunWindowsUpdateOperation(string operationId, string operationType);
     Task TriggerSelfUpdate();
     Task EnsureRustDeskInstalled(string? desiredPassword);
+    Task WakeRustDesk();
 }
 
 public interface IAgentHubServer

@@ -1808,6 +1808,18 @@ app.MapPost("/api/devices/{deviceId}/rustdesk/setup", async (string deviceId, Ht
     return Results.Ok(new { started = true, password = desiredPassword });
 });
 
+app.MapPost("/api/devices/{deviceId}/rustdesk/wake", async (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store, IHubContext<AgentHub, IAgentClient> hub) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    var connId = store.GetOnlineConnectionId(deviceId);
+    if (string.IsNullOrWhiteSpace(connId))
+        return Results.Ok(new { woken = false });
+    await hub.Clients.Client(connId).WakeRustDesk();
+    return Results.Ok(new { woken = true });
+});
+
 app.MapPost("/api/devices/update-all-agents", async (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store, IHubContext<AgentHub, IAgentClient> hub) =>
 {
     var (user, scope) = ResolveScope(ctx, auth, customerToken);

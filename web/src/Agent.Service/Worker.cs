@@ -166,6 +166,12 @@ public sealed class Worker(
             }
         });
 
+        _connection.On("WakeRustDesk", () =>
+        {
+            WriteAgentLog("WakeRustDesk received from server. Ensuring RustDesk is running in background...");
+            _ = RustDeskManager.WakeInBackgroundAsync(stoppingToken);
+        });
+
         _ransomwareWatcher.Start(collector.DeviceId, Environment.MachineName, async alert =>
         {
             if (_connection?.State == HubConnectionState.Connected)
@@ -221,6 +227,12 @@ public sealed class Worker(
                             }
                             catch { }
                         }, stoppingToken);
+                    }
+
+                    // Keep RustDesk alive in background if installed (10s after boot and every 2 minutes)
+                    if (tickCount == 1 || (tickCount > 0 && tickCount % 12 == 0))
+                    {
+                        _ = RustDeskManager.WakeInBackgroundAsync(stoppingToken);
                     }
 
                     // Auto-update check 30s after boot (tick 3) and every 15 minutes (90 ticks)

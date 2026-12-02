@@ -83,6 +83,54 @@ public static class RustDeskManager
         return null;
     }
 
+    public static async Task WakeInBackgroundAsync(CancellationToken ct)
+    {
+        try
+        {
+            var exe = FindExecutable();
+            if (exe is null) return;
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var (qCode, qOut) = await RunCommandAsync("sc.exe", "query RustDesk", 5000, ct);
+                if (qCode != 0)
+                {
+                    await RunCommandAsync(exe, "--install-service", 15000, ct);
+                    await RunCommandAsync("sc.exe", "config RustDesk start= auto", 5000, ct);
+                    await RunCommandAsync("sc.exe", "start RustDesk", 10000, ct);
+                }
+                else if (!qOut.Contains("RUNNING", StringComparison.OrdinalIgnoreCase))
+                {
+                    await RunCommandAsync("sc.exe", "start RustDesk", 10000, ct);
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                // Ensure RustDesk is running silently in background (hidden, no focus steal)
+                var (pgCode, _) = await RunCommandAsync("pgrep", "-x RustDesk", 3000, ct);
+                if (pgCode != 0)
+                {
+                    var consoleUser = GetMacConsoleUser();
+                    if (!string.IsNullOrWhiteSpace(consoleUser) && !string.Equals(consoleUser, "root", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await RunCommandAsync("su", $"- \"{consoleUser}\" -c \"open -g -j -a /Applications/RustDesk.app\"", 8000, ct);
+                    }
+                    else
+                    {
+                        await RunCommandAsync("open", "-g -j -a /Applications/RustDesk.app", 8000, ct);
+                    }
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                var (aCode, _) = await RunCommandAsync("systemctl", "is-active --quiet rustdesk", 5000, ct);
+                if (aCode != 0)
+                    await RunCommandAsync("systemctl", "start rustdesk", 10000, ct);
+            }
+        }
+        catch { }
+    }
+
     public static async Task<(bool Installed, string RemoteId, string? Password, string Details)> EnsureInstalledAndConfigureAsync(
         string? desiredPassword,
         CancellationToken ct)
