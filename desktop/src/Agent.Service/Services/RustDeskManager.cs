@@ -96,7 +96,10 @@ public static class RustDeskManager
                 RunCommand(exe, $"--password \"{desiredPassword.Trim()}\"", 10000);
             }
 
-            // Wait up to 8 seconds for RustDesk ID generation on fresh install
+            // Ensure the RustDesk background service is installed and RUNNING so the peer is ONLINE!
+            await EnsureServiceRunningAsync(exe, ct);
+
+            // Wait up to 8 seconds for RustDesk ID generation & relay registration
             string? realId = null;
             for (var i = 0; i < 4; i++)
             {
@@ -106,8 +109,8 @@ public static class RustDeskManager
             }
 
             var status = justInstalled
-                ? "RustDesk sessizce kuruldu ve katılımsız erişim şifresi tanımlandı."
-                : "RustDesk doğrulandı ve katılımsız erişim şifresi güncellendi.";
+                ? "RustDesk kuruldu, servis başlatıldı ve katılımsız şifre tanımlandı."
+                : "RustDesk servisi başlatıldı ve katılımsız şifre güncellendi.";
 
             return (true, realId ?? string.Empty, desiredPassword, status);
         }
@@ -115,6 +118,41 @@ public static class RustDeskManager
         {
             return (IsInstalled(), GetRealId() ?? string.Empty, desiredPassword, $"Hata: {ex.Message}");
         }
+    }
+
+    private static async Task EnsureServiceRunningAsync(string exe, CancellationToken ct)
+    {
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                // Install RustDesk Windows Service if missing, set auto-start, and start it
+                var (qCode, qOut) = await RunCommandAsync("sc.exe", "query RustDesk", 8000, ct);
+                if (qCode != 0)
+                {
+                    await RunCommandAsync(exe, "--install-service", 20000, ct);
+                    await Task.Delay(2000, ct);
+                }
+                await RunCommandAsync("sc.exe", "config RustDesk start= auto", 8000, ct);
+                if (!qOut.Contains("RUNNING", StringComparison.OrdinalIgnoreCase))
+                {
+                    await RunCommandAsync("sc.exe", "start RustDesk", 15000, ct);
+                    await Task.Delay(3000, ct);
+                }
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                await RunCommandAsync(exe, "--install-service", 15000, ct);
+                await RunCommandAsync("launchctl", "kickstart -k system/com.carriez.RustDesk_service", 10000, ct);
+                await Task.Delay(2000, ct);
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                await RunCommandAsync("systemctl", "enable --now rustdesk", 15000, ct);
+                await Task.Delay(2000, ct);
+            }
+        }
+        catch { }
     }
 
     private static async Task<(bool Ok, string Message)> InstallOfficialRustDeskAsync(CancellationToken ct)
