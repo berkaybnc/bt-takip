@@ -101,11 +101,25 @@ public sealed class AlertEngine
         }
     }
 
+    private readonly ConcurrentDictionary<string, DateTime> _lastSecEventUtc = new(StringComparer.OrdinalIgnoreCase);
+
     public void RecordSecurityEvents(IReadOnlyList<SecurityEventDto> events)
     {
         var secRule = _rules.Values.FirstOrDefault(r => r.Enabled && r.RuleType == "SecurityRule");
+        var now = DateTime.UtcNow;
         foreach (var evt in events)
         {
+            // Drop legacy false-positive 'ScriptBlock' indicator from older agent versions
+            if (!string.IsNullOrWhiteSpace(evt.Details) &&
+                evt.Details.Contains("'ScriptBlock'", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            // 15-minute cooldown per (deviceId + ruleCode) to prevent notification spam
+            var dedupKey = $"{evt.DeviceId}|{evt.RuleCode}";
+            if (_lastSecEventUtc.TryGetValue(dedupKey, out var last) && (now - last).TotalMinutes < 15)
+                continue;
+            _lastSecEventUtc[dedupKey] = now;
+
             _securityEvents.Enqueue(evt);
             while (_securityEvents.Count > 300) _securityEvents.TryDequeue(out _);
 
