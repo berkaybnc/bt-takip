@@ -123,10 +123,32 @@ public sealed class AuthService
                 _invitations[inv.Id] = inv;
         }
 
-        // Ensure configured SuperAdmin always exists
-        var superEmail = Environment.GetEnvironmentVariable("SUPERADMIN_EMAIL") ?? "admin@bttakip.local";
+        // Always sync USR-ROOT SuperAdmin with SUPERADMIN_EMAIL & SUPERADMIN_PASSWORD env vars
+        var superEmail = (Environment.GetEnvironmentVariable("SUPERADMIN_EMAIL") ?? "admin@bttakip.local").Trim();
         var superPassword = Environment.GetEnvironmentVariable("SUPERADMIN_PASSWORD") ?? "Admin123!";
-        if (!_usersByEmail.ContainsKey(superEmail.Trim()))
+        var existingRootEntry = _usersByEmail.FirstOrDefault(kv =>
+            string.Equals(kv.Value.Profile.Id, "USR-ROOT", StringComparison.OrdinalIgnoreCase));
+
+        if (!string.IsNullOrWhiteSpace(existingRootEntry.Key))
+        {
+            var oldRoot = existingRootEntry.Value;
+            if (!string.Equals(existingRootEntry.Key, superEmail, StringComparison.OrdinalIgnoreCase))
+                _usersByEmail.TryRemove(existingRootEntry.Key, out _);
+
+            _usersByEmail[superEmail] = new StoredUser
+            {
+                Profile = oldRoot.Profile with
+                {
+                    Email = superEmail,
+                    Role = "SuperAdmin",
+                    Status = "Aktif"
+                },
+                PasswordHash = HashPassword(superPassword),
+                TwoFactorSecret = oldRoot.TwoFactorSecret
+            };
+            PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
+        }
+        else if (!_usersByEmail.ContainsKey(superEmail))
         {
             RegisterUser(new AuthUserDto
             {
