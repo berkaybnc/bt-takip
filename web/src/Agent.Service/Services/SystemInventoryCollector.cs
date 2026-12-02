@@ -169,6 +169,7 @@ public sealed class SystemInventoryCollector
         var software = CollectInstalledSoftware();
 
         var (osName, osVersion) = GetOsNameAndVersion();
+        var (realUser, detectedEmail, detectedAccType, detectedMsAccount) = DetectLoggedInUserAndMailProfile();
         var rdInstalled = RustDeskManager.IsInstalled();
         var liveRdId = rdInstalled ? RustDeskManager.GetRealId() : null;
         var effectiveRemoteId = !string.IsNullOrWhiteSpace(liveRdId) ? liveRdId : _remoteId;
@@ -196,7 +197,10 @@ public sealed class SystemInventoryCollector
             ChassisType = DetectChassisType(osName),
             VirtualizationType = GetVirtualizationType(),
             DomainName = Environment.UserDomainName,
-            ActiveUser = Environment.UserName,
+            ActiveUser = string.IsNullOrWhiteSpace(realUser) ? Environment.UserName : realUser,
+            DetectedUserEmail = detectedEmail,
+            DetectedAccountType = detectedAccType,
+            DetectedMicrosoftAccount = detectedMsAccount,
             AgentVersion = AgentAutoUpdater.GetEffectiveVersion(),
             CustomerToken = customerToken,
             RustDeskInstalled = rdInstalled,
@@ -438,6 +442,97 @@ public sealed class SystemInventoryCollector
             // Fallback
         }
         return "00-00-00-00-00-00";
+    }
+
+    /// <summary>
+    /// Detects the real logged-in desktop user (FullName), Outlook email address,
+    /// mail protocol (POP3 / IMAP / Exchange / M365), and Office/Windows Microsoft account
+    /// by reading the logged-in user's loaded HKEY_USERS\<SID> hive (works even as LocalSystem service).
+    /// </summary>
+    private static (string FullName, string Email, string AccountType, string MicrosoftAccount) DetectLoggedInUserAndMailProfile()
+    {
+        try
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                var consoleUser = RunShellCommand("/usr/bin/stat", "-f%Su /dev/console").Trim();
+                if (!string.IsNullOrWhiteSpace(consoleUser) && !consoleUser.Equals("root", StringComparison.OrdinalIgnoreCase))
+                {
+                    var realName = RunShellCommand("/usr/bin/id", $"-F {consoleUser}").Trim();
+                    return (string.IsNullOrWhiteSpace(realName) ? consoleUser : realName, string.Empty, string.Empty, string.Empty);
+                }
+                return (Environment.UserName, string.Empty, string.Empty, string.Empty);
+            }
+
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return (Environment.UserName, string.Empty, string.Empty, string.Empty);
+
+            const string psDetect =
+                "$ErrorActionPreference='SilentlyContinue';" +
+                "$rawUser = (Get-CimInstance Win32_ComputerSystem).UserName;" +
+                "if (-not $rawUser) { $rawUser = (Get-Process explorer -IncludeUserName | Select-Object -First 1).UserName };" +
+                "$shortUser = if ($rawUser -and $rawUser.Contains('\\')) { $rawUser.Split('\\')[-1] } else { $rawUser };" +
+                "$fullName = ''; $sid = '';" +
+                "if ($shortUser) {" +
+                "  $ua = Get-CimInstance Win32_UserAccount -Filter \"Name='$shortUser'\" | Select-Object -First 1;" +
+                "  if ($ua) { if ($ua.FullName) { $fullName = $ua.FullName.Trim() }; $sid = $ua.SID }" +
+                "  if (-not $sid) { try { $sid = (New-Object System.Security.Principal.NTAccount($rawUser)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch {} }" +
+                "};" +
+                "if (-not $sid) {" +
+                "  $sid = Get-ChildItem 'Registry::HKEY_USERS' | Where-Object { $_.PSChildName -match '^S-1-5-21-[0-9-]+$' -and -not $_.PSChildName.EndsWith('_Classes') } | Select-Object -First 1 -ExpandProperty PSChildName;" +
+                "};" +
+                "$email = ''; $accType = ''; $msAcct = '';" +
+                "function Read-RegStr($v) { if ($null -eq $v) { return '' }; if ($v -is [byte[]]) { return ([System.Text.Encoding]::Unicode.GetString($v) -replace \"`0\",'').Trim() }; return ([string]$v).Trim() };" +
+                "if ($sid) {" +
+                "  $h = 'Registry::HKEY_USERS\\' + $sid;" +
+                "  foreach ($ver in @('16.0','15.0')) {" +
+                "    $profRoot = $h + '\\Software\\Microsoft\\Office\\' + $ver + '\\Outlook\\Profiles';" +
+                "    if (Test-Path $profRoot) {" +
+                "      $acctKeys = Get-ChildItem $profRoot -Recurse | Where-Object { $_.Name -like '*9375CFF0413111d3B88A00104B2A6676*' };" +
+                "      foreach ($ak in $acctKeys) {" +
+                "        $p = Get-ItemProperty $ak.PSPath;" +
+                "        $em = Read-RegStr $p.Email; if (-not $em) { $em = Read-RegStr $p.'Account Name' };" +
+                "        if ($em -match '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') {" +
+                "          if (-not $email) { $email = $em };" +
+                "          if (-not $accType) {" +
+                "            if ($p.'POP3 Server') { $accType = 'POP3' }" +
+                "            elseif ($p.'IMAP Server') { $accType = 'IMAP' }" +
+                "            elseif ((Read-RegStr $p.'Service Name') -match 'MSEMS|EXCH' -or $p.'Mini UID' -or $p.'MAPI Provider') { $accType = 'Exchange / M365' }" +
+                "          }" +
+                "        }" +
+                "      }" +
+                "    }" +
+                "    $idRoot = $h + '\\Software\\Microsoft\\Office\\' + $ver + '\\Common\\Identity\\Identities';" +
+                "    if (Test-Path $idRoot) {" +
+                "      foreach ($ik in (Get-ChildItem $idRoot)) {" +
+                "        $ip = Get-ItemProperty $ik.PSPath;" +
+                "        $me = Read-RegStr $ip.EmailAddress;" +
+                "        if (-not $msAcct -and $me -match '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') { $msAcct = $me };" +
+                "        if (-not $fullName) { $fn = Read-RegStr $ip.FriendlyName; if ($fn) { $fullName = $fn } }" +
+                "      }" +
+                "    }" +
+                "  };" +
+                "  if (-not $msAcct) {" +
+                "    $crl = $h + '\\Software\\Microsoft\\IdentityCRL\\UserExtendedProperties';" +
+                "    if (Test-Path $crl) { $msAcct = (Get-ChildItem $crl | Select-Object -First 1 -ExpandProperty PSChildName) }" +
+                "  }" +
+                "};" +
+                "if (-not $fullName -and $shortUser) { $fullName = $shortUser };" +
+                "Write-Output ($fullName + '|' + $email + '|' + $accType + '|' + $msAcct)";
+
+            var raw = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psDetect}\"").Trim();
+            var lastLine = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? string.Empty;
+            var parts = lastLine.Split('|');
+            var fn = parts.Length > 0 ? parts[0].Trim() : string.Empty;
+            var em = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+            var at = parts.Length > 2 ? parts[2].Trim() : string.Empty;
+            var ms = parts.Length > 3 ? parts[3].Trim() : string.Empty;
+            return (fn, em, at, ms);
+        }
+        catch
+        {
+            return (Environment.UserName, string.Empty, string.Empty, string.Empty);
+        }
     }
 
     private static string GetOsProductKey()

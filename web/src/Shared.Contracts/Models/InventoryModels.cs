@@ -63,6 +63,9 @@ public sealed record HardwareInventoryDto
     public string VirtualizationType { get; init; } = "Fiziksel";
     public string DomainName { get; init; } = string.Empty;
     public string ActiveUser { get; init; } = string.Empty;
+    public string DetectedUserEmail { get; init; } = string.Empty;
+    public string DetectedAccountType { get; init; } = string.Empty;
+    public string DetectedMicrosoftAccount { get; init; } = string.Empty;
     public string AgentVersion { get; init; } = "1.0.0";
     public string CustomerToken { get; init; } = string.Empty;
     public bool RustDeskInstalled { get; init; }

@@ -14,7 +14,7 @@ public static class WindowsEventSecurityMonitor
         ["-EncodedCommand", "-enc ", "DownloadString", "FromBase64String", "Invoke-Expression", "IEX(", "Net.WebClient"];
 
     private static readonly string[] BenignAgentPatterns =
-        ["Get-WinEvent", "SoftwareLicensingProduct", "MSAcpi_ThermalZoneTemperature", "Win32_ComputerSystem", "AntiVirusProduct", "MSStorageDriver_FailurePredictStatus"];
+        ["Get-WinEvent", "SoftwareLicensingProduct", "MSAcpi_ThermalZoneTemperature", "Win32_ComputerSystem", "AntiVirusProduct", "MSStorageDriver_FailurePredictStatus", "HKEY_USERS", "Win32_PhysicalMemory", "Win32_Processor"];
 
     public static List<SecurityEventDto> EvaluateEventLogRules(string deviceId, string hostname)
     {
