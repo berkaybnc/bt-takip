@@ -249,6 +249,15 @@ export interface SoftwareLicense {
   billingCycle: string;
   totalSeats: number;
   assignedDeviceIds?: string[];
+  purchaseDate?: string;
+  companyName?: string;
+  location?: string;
+  storageLocation?: string;
+  assignedPerson?: string;
+  microsoftAccount?: string;
+  accountPassword?: string;
+  notes?: string;
+  birthDate?: string;
   expiryDate: string;
   daysRemaining: number;
 }

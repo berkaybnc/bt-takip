@@ -35,10 +35,19 @@ public sealed record SoftwareLicenseDto
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
     public string SoftwareName { get; init; } = string.Empty;
     public string LicenseKey { get; init; } = string.Empty;
-    public string Tier { get; init; } = "Standart"; // Temel | Standart | Kurumsal
-    public string BillingCycle { get; init; } = "Yıllık"; // Aylık | Yıllık
+    public string Tier { get; init; } = "Standart"; // OEM | Retail | Kutu | Yıllık Abonelik | Standart
+    public string BillingCycle { get; init; } = "Yıllık"; // Aylık | Yıllık | Tek Seferlik
     public int TotalSeats { get; init; } = 1;
     public List<string> AssignedDeviceIds { get; init; } = new();
+    public string PurchaseDate { get; init; } = string.Empty;
+    public string CompanyName { get; init; } = string.Empty;
+    public string Location { get; init; } = string.Empty;
+    public string StorageLocation { get; init; } = string.Empty;
+    public string AssignedPerson { get; init; } = string.Empty;
+    public string MicrosoftAccount { get; init; } = string.Empty;
+    public string AccountPassword { get; init; } = string.Empty;
+    public string Notes { get; init; } = string.Empty;
+    public string BirthDate { get; init; } = string.Empty;
     public DateTime ExpiryDate { get; init; } = DateTime.UtcNow.AddYears(1);
     public int DaysRemaining => (int)Math.Ceiling((ExpiryDate.Date - DateTime.UtcNow.Date).TotalDays);
 }

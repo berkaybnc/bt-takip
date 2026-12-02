@@ -79,10 +79,19 @@ export function AssetsModuleView({
   const [lName, setLName] = useState("");
   const [lVendor, setLVendor] = useState("");
   const [lKey, setLKey] = useState("");
-  const [lType, setLType] = useState("Yıllık Abonelik");
-  const [lSeats, setLSeats] = useState(10);
+  const [lType, setLType] = useState("Kutu / Retail");
+  const [lSeats, setLSeats] = useState(1);
   const [lExpiry, setLExpiry] = useState("");
   const [lDeviceIds, setLDeviceIds] = useState<string[]>([]);
+  const [lPurchaseDate, setLPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [lCompany, setLCompany] = useState("");
+  const [lLocation, setLLocation] = useState("");
+  const [lStorageLoc, setLStorageLoc] = useState("");
+  const [lPerson, setLPerson] = useState("");
+  const [lMsAccount, setLMsAccount] = useState("");
+  const [lMsPassword, setLMsPassword] = useState("");
+  const [lNotes, setLNotes] = useState("");
+  const [lBirthDate, setLBirthDate] = useState("");
 
   // Warranty state
   const [warStatusFilter, setWarStatusFilter] = useState("all");
@@ -190,7 +199,7 @@ export function AssetsModuleView({
       return true;
     });
 
-    const exportInventoryCsv = async () => {
+    const exportInventoryCsv = () => {
       const trackedApps: { col: string; keywords: string[] }[] = [
         { col: "Office", keywords: ["microsoft 365", "microsoft office", "office ", "libreoffice", "wps office", "excel", "word"] },
         { col: "Creo", keywords: ["creo", "ptc creo", "pro/engineer"] },
@@ -203,43 +212,10 @@ export function AssetsModuleView({
         { col: "Fluid Drive", keywords: ["fluid drive", "fluiddrive", "fluidsim"] },
         { col: "Festo Design", keywords: ["festo design", "festo"] },
         { col: "By Base", keywords: ["by base", "bybase", "bysoft"] },
-        { col: "Bending Center Designer Beta", keywords: ["bending center", "bendingcenter"] }
+        { col: "Bending Center Desginer Beta", keywords: ["bending center", "bendingcenter"] }
       ];
 
-      // Fetch live SNMP network devices (QNAP / NAS / Firewall / Switch / Printer) for Sheet 2
-      let netDevices: Array<{
-        name: string;
-        deviceType: string;
-        vendor?: string;
-        ipAddress: string;
-        port: number;
-        isOnline: boolean;
-        snmpResponding: boolean;
-        pingMs?: number;
-        uptimeFormatted?: string;
-        cpuPercent?: number | null;
-        memoryPercent?: number | null;
-        temperatureC?: number | null;
-        portSummary?: string;
-        storageSummary?: string;
-        diskHealthSummary?: string;
-        tonerSummary?: string;
-        pageCount?: number | null;
-        activeSessions?: number | null;
-        location?: string;
-        sysLocation?: string;
-        scannerDeviceId?: string;
-        sysDescr?: string;
-        notes?: string;
-        statusMessage?: string;
-        lastPolledAtUtc?: string | null;
-      }> = [];
-      try {
-        const nr = await authFetch(`${apiBase}/api/network/monitored-devices`);
-        if (nr.ok) netDevices = await nr.json();
-      } catch { }
-
-      // ===== SHEET 1: PC ve Sunucular (Agent Devices + Windows/Office/3rd-Party License Status) =====
+      // ===== 1. SEKME: Bilgisayarlar =====
       const pcHeaders = [
         "PC İsmi",
         "Kullanıcı",
@@ -249,11 +225,9 @@ export function AssetsModuleView({
         "Mail",
         "Hesap Türü",
         "PC Tipi",
-        "PC Özellikleri",
-        "MAC Adresi",
+        "Pc Özellikleri",
+        "Mac Adresi",
         "İşletim Sistemi",
-        "Windows Lisans Durumu",
-        "OS Ürün Anahtarı (Lisans)",
         "Office",
         "Antivirüs",
         "Notlar",
@@ -267,21 +241,15 @@ export function AssetsModuleView({
         "Fluid Drive",
         "Festo Design",
         "By Base",
-        "Bending Center Designer Beta",
-        "Diğer Programlar",
-        "Office Lisans Durumu (Ajan)",
-        "Atanan Yazılım Lisans Anahtarları",
-        "Donanım Seri Numarası",
-        "Üretici / Model",
-        "IPv4 Adresi",
-        "Organizasyon",
-        "Desk / RustDesk ID",
-        "Bağlantı Durumu",
-        "Son Görülme"
+        "Bending Center Desginer Beta",
+        "Diğer Programlar"
       ];
 
       const agentRows = filtered.filter((r) => !r.isManual);
-      const pcRows = agentRows.map((r) => {
+      const pcRows: (string | number)[][] = [];
+      const matchRows: (string | number)[][] = [];
+
+      for (const r of agentRows) {
         const d = r.deviceObj;
         const inv = d?.latestInventory;
         const primaryNic =
@@ -303,7 +271,10 @@ export function AssetsModuleView({
 
         const ipLoc = d?.location ? [d.location.city, d.location.country].filter(Boolean).join(", ") : "";
         const locationText = d?.physicalLocation?.trim() || ipLoc || "-";
-        const osText = inv?.osVersion ? `${inv.osName || d?.osName || "-"} (${inv.osVersion})` : inv?.osName || d?.osName || "-";
+        const osBase = inv?.osVersion ? `${inv.osName || d?.osName || "-"} (${inv.osVersion})` : inv?.osName || d?.osName || "-";
+        const osText = inv?.osLicenseStatus && inv.osLicenseStatus !== "-"
+          ? `${osBase} [${inv.osLicenseStatus}]`
+          : osBase;
 
         const swList = inv?.installedSoftware ?? [];
         const deviceAssignedLics = d
@@ -332,8 +303,8 @@ export function AssetsModuleView({
 
           if (assignedLic && assignedLic.licenseKey && assignedLic.licenseKey !== "-") {
             appValues[app.col] = baseVal === "Yok"
-              ? `Lisanslı | Key: ${assignedLic.licenseKey}`
-              : `${baseVal} | Lisanslı (Key: ${assignedLic.licenseKey})`;
+              ? `Lisanslı (Key: ${assignedLic.licenseKey})`
+              : `${baseVal} | Key: ${assignedLic.licenseKey}`;
           } else if (baseVal !== "Yok" && app.col !== "Office") {
             appValues[app.col] = `${baseVal} | Lisans Kaydı Yok`;
           } else {
@@ -341,17 +312,13 @@ export function AssetsModuleView({
           }
         }
 
-        const assignedKeysSummary = deviceAssignedLics
-          .map((l) => `${l.softwareName}: ${l.licenseKey}`)
-          .join(" ; ");
-
         const otherApps = swList
           .filter((s) => !matchedNames.has(s.name))
           .map((s) => (s.version && s.version !== "-" && s.version !== "Installed" ? `${s.name} (${s.version})` : s.name))
           .slice(0, 60)
           .join(", ");
 
-        return [
+        pcRows.push([
           r.name,
           d?.activeUser || r.assignedUser,
           d?.previousUser || "-",
@@ -363,8 +330,6 @@ export function AssetsModuleView({
           pcSpecs,
           primaryNic?.macAddress || "-",
           osText,
-          inv?.osLicenseStatus || "-",
-          inv?.osProductKey || "-",
           appValues["Office"],
           d?.antivirusStatus || "-",
           d?.notes || "-",
@@ -378,141 +343,92 @@ export function AssetsModuleView({
           appValues["Fluid Drive"],
           appValues["Festo Design"],
           appValues["By Base"],
-          appValues["Bending Center Designer Beta"],
-          otherApps || "-",
-          inv?.officeLicenseInfo || "-",
-          assignedKeysSummary || "-",
-          inv?.serialNumber || r.serial,
-          [inv?.manufacturer, inv?.model].filter(Boolean).join(" ") || "-",
-          primaryNic?.ipAddress || "-",
-          d?.companyName || "-",
-          d?.remoteId || "-",
-          d ? (d.isOnline ? "Çevrimiçi" : "Çevrimdışı") : r.status,
-          d?.lastSeenUtc ? new Date(d.lastSeenUtc).toLocaleString("tr-TR") : "-"
-        ];
-      });
+          appValues["Bending Center Desginer Beta"],
+          otherApps || "-"
+        ]);
 
-      // ===== SHEET 2: Ağ Cihazları (QNAP / NAS / Firewall / Switch / Yazıcı) =====
-      const netHeaders = [
-        "Cihaz Adı",
-        "Tür",
-        "Marka / Model",
-        "IP : Port",
-        "Durum",
-        "SNMP Durumu",
-        "Ping (ms)",
-        "Uptime",
-        "CPU (%)",
-        "RAM (%)",
-        "Sıcaklık (°C)",
-        "Port Özeti",
-        "Depolama / Volume",
-        "Disk / RAID Sağlığı",
-        "Toner Seviyeleri",
-        "Toplam Sayfa",
-        "Aktif Oturum",
-        "Lokasyon",
-        "Tarayıcı Ajan",
-        "Sistem Açıklaması",
-        "Notlar",
-        "Son Tarama"
-      ];
-      const netRows = netDevices.map((m) => {
-        const scanner = devices.find((d) => d.deviceId === m.scannerDeviceId);
-        return [
-          m.name,
-          m.deviceType,
-          m.vendor || "-",
-          `${m.ipAddress}:${m.port || 161}`,
-          m.isOnline ? "Çevrimiçi" : "Çevrimdışı",
-          m.snmpResponding ? "SNMP Aktif" : m.statusMessage || "Yanıt Yok",
-          m.pingMs && m.pingMs > 0 ? m.pingMs.toFixed(0) : "-",
-          m.uptimeFormatted || "-",
-          m.cpuPercent != null ? `${m.cpuPercent}%` : "-",
-          m.memoryPercent != null ? `${m.memoryPercent}%` : "-",
-          m.temperatureC != null ? `${m.temperatureC}°C` : "-",
-          m.portSummary || "-",
-          m.storageSummary || "-",
-          m.diskHealthSummary || "-",
-          m.tonerSummary || "-",
-          m.pageCount != null ? m.pageCount : "-",
-          m.activeSessions != null ? m.activeSessions : "-",
-          m.location || m.sysLocation || "-",
-          scanner ? scanner.hostname : "Otomatik",
-          m.sysDescr || "-",
-          m.notes || "-",
-          m.lastPolledAtUtc ? new Date(m.lastPolledAtUtc).toLocaleString("tr-TR") : "-"
-        ];
-      });
+        // ===== 3. SEKME: Eşleştirme (PC <-> Office / Microsoft Lisans + pw + key) =====
+        const officeLic =
+          deviceAssignedLics.find((l) =>
+            ["office", "microsoft", "365", "word", "excel"].some((kw) => l.softwareName.toLowerCase().includes(kw)) ||
+            Boolean(l.microsoftAccount)
+          ) ?? deviceAssignedLics[0];
 
-      // ===== SHEET 3: Firmaya Verilen Harici Donanımlar =====
-      const hwHeaders = [
-        "Demirbaş Kodu",
-        "Donanım Adı",
-        "Cihaz Türü",
-        "Marka / Üretici",
-        "Model",
-        "Seri Numarası",
-        "Departman",
-        "Garanti Bitiş",
-        "Garanti Sağlayıcı",
-        "Durum"
-      ];
-      const hwRows = assets.map((a) => {
-        const war = warranties.find(
-          (w) =>
-            (a.serialNumber && w.serialNumber && w.serialNumber.toLowerCase() === a.serialNumber.toLowerCase()) ||
-            w.assetName.toLowerCase() === a.name.toLowerCase()
-        );
-        return [
-          a.assetTag || a.id,
-          a.name,
-          a.deviceType || "Donanım",
-          a.manufacturer || "-",
-          a.model || "-",
-          a.serialNumber || "-",
-          a.department || "-",
-          war?.expiryDate || "-",
-          war?.vendor || "-",
-          a.isDeleted ? "Silindi" : "Aktif"
-        ];
-      });
+        matchRows.push([
+          r.name,
+          d?.activeUser || r.assignedUser,
+          d?.previousUser || "-",
+          inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-" ? inv.officeLicenseInfo : appValues["Office"],
+          officeLic ? (officeLic.microsoftAccount || officeLic.softwareName) : "-",
+          officeLic?.accountPassword || "-",
+          officeLic?.licenseKey || "-"
+        ]);
+      }
 
-      // ===== SHEET 4: Yazılım Lisans Havuzu & Key Dağılımı =====
+      // ===== 2. SEKME: Lisanslar =====
       const licHeaders = [
-        "Yazılım Adı",
-        "Lisans Anahtarı (Key)",
-        "Paket / Tier",
-        "Ödeme Döngüsü",
-        "Atanan / Toplam Koltuk",
-        "Atanan Cihazlar (Firma & PC)",
-        "Bitiş Tarihi",
-        "Kalan Gün"
+        "Tarih",
+        "Firma",
+        "Konum",
+        "Lisans Tipi",
+        "Saklandığı Yer",
+        "İsim",
+        "Yazılım Sürümü",
+        "Microsoft Hesabı",
+        "Şifre",
+        "Key",
+        "Not",
+        "Doğum Tarihi"
       ];
       const licRows = licenses.map((l) => {
-        const assignedList = (l.assignedDeviceIds ?? []).map((id) => {
-          const dev = devices.find((d) => d.deviceId === id);
-          return dev ? `${dev.companyName ? `[${dev.companyName}] ` : ""}${dev.hostname}` : id;
-        });
+        const firstDev = (l.assignedDeviceIds ?? [])
+          .map((id) => devices.find((d) => d.deviceId === id))
+          .find(Boolean);
         return [
-          l.softwareName,
+          l.purchaseDate || (l.expiryDate ? new Date(l.expiryDate).toLocaleDateString("tr-TR") : "-"),
+          l.companyName || firstDev?.companyName || "-",
+          l.location || firstDev?.physicalLocation || firstDev?.location?.city || "-",
+          l.tier || l.billingCycle || "-",
+          l.storageLocation || "-",
+          l.assignedPerson || firstDev?.activeUser || firstDev?.hostname || "-",
+          l.softwareName || "-",
+          l.microsoftAccount || "-",
+          l.accountPassword || "-",
           l.licenseKey || "-",
-          l.tier || "-",
-          l.billingCycle || "-",
-          `${assignedList.length} / ${l.totalSeats}`,
-          assignedList.length > 0 ? assignedList.join(", ") : "Atanmadı",
-          l.expiryDate || "-",
-          l.daysRemaining ?? "-"
+          l.notes || "-",
+          l.birthDate || "-"
         ];
       });
 
+      // ===== 3. SEKME: Eşleştirme =====
+      const matchHeaders = [
+        "PC İsmi",
+        "Kullanıcı",
+        "Eski Kullanıcı",
+        "Office",
+        "Lisans",
+        "pw",
+        "key"
+      ];
+
+      // ===== 4. SEKME: Microsoft Giriş Bilgileri =====
+      const msHeaders = ["HESAP ADI", "ŞİFRE"];
+      const msSeen = new Set<string>();
+      const msRows: (string | number)[][] = [];
+      for (const l of licenses) {
+        const acct = (l.microsoftAccount || "").trim();
+        if (!acct || acct === "-" || msSeen.has(acct.toLowerCase())) continue;
+        msSeen.add(acct.toLowerCase());
+        msRows.push([acct, l.accountPassword || "-"]);
+      }
+
       downloadMultiSheetExcel("firma-tam-envanteri.xlsx", [
-        { name: "PC ve Sunucular", headers: pcHeaders, rows: pcRows },
-        { name: "Ag Cihazlari", headers: netHeaders, rows: netRows },
-        { name: "Harici Donanimlar", headers: hwHeaders, rows: hwRows },
-        { name: "Yazilim Lisanslari", headers: licHeaders, rows: licRows }
+        { name: "Bilgisayarlar", headers: pcHeaders, rows: pcRows },
+        { name: "Lisanslar", headers: licHeaders, rows: licRows },
+        { name: "Eşleştirme", headers: matchHeaders, rows: matchRows },
+        { name: "Microsoft Giriş Bilgileri", headers: msHeaders, rows: msRows }
       ]);
-      flash("4 sekmeli Tam Firma Envanteri (.xlsx) indirildi");
+      flash("4 sekmeli Tam Envanter Excel'i indirildi");
     };
 
     const submitAsset = async (e: React.FormEvent) => {
@@ -967,24 +883,55 @@ export function AssetsModuleView({
 
         {showAddLicModal && (
           <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, padding: 16 }}>
-            <div className="card" style={{ width: "100%", maxWidth: 480, padding: 20, display: "grid", gap: 10 }}>
-              <h3 style={{ margin: 0, fontSize: 16 }}>Yeni Lisans</h3>
-              <input value={lName} onChange={(e) => setLName(e.target.value)} placeholder="Yazılım Adı *" className="input-dark" />
-              <input value={lVendor} onChange={(e) => setLVendor(e.target.value)} placeholder="Sağlayıcı *" className="input-dark" />
-              <input value={lKey} onChange={(e) => setLKey(e.target.value)} placeholder="Lisans Anahtarı *" className="input-dark" />
+            <div className="card" style={{ width: "100%", maxWidth: 560, maxHeight: "90vh", overflowY: "auto", padding: 20, display: "grid", gap: 10 }}>
+              <h3 style={{ margin: 0, fontSize: 16 }}>Yeni Lisans (Excel &amp; Microsoft Hesap Bilgileri Dahil)</h3>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <input value={lType} onChange={(e) => setLType(e.target.value)} placeholder="Lisans Türü" className="input-dark" />
-                <input type="number" value={lSeats} onChange={(e) => setLSeats(Number(e.target.value) || 1)} placeholder="İzin Verilen Kullanıcı" className="input-dark" />
+                <input value={lName} onChange={(e) => setLName(e.target.value)} placeholder="Yazılım Sürümü * (örn. Office 2021 H&B)" className="input-dark" />
+                <input value={lType} onChange={(e) => setLType(e.target.value)} placeholder="Lisans Tipi (OEM / Kutu / Retail)" className="input-dark" />
               </div>
-              <div>
-                <label style={{ fontSize: 11.5, color: "#a1a1aa", display: "block", marginBottom: 4 }}>Bitiş Tarihi *</label>
-                <input type="date" value={lExpiry} onChange={(e) => setLExpiry(e.target.value)} className="input-dark" style={{ width: "100%" }} />
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+                <div>
+                  <label style={{ fontSize: 11, color: "#a1a1aa", display: "block", marginBottom: 3 }}>Tarih</label>
+                  <input type="date" value={lPurchaseDate} onChange={(e) => setLPurchaseDate(e.target.value)} className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, color: "#a1a1aa", display: "block", marginBottom: 3 }}>Firma</label>
+                  <input value={lCompany} onChange={(e) => setLCompany(e.target.value)} placeholder="Firma adı" className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, color: "#a1a1aa", display: "block", marginBottom: 3 }}>Konum</label>
+                  <input value={lLocation} onChange={(e) => setLLocation(e.target.value)} placeholder="Ofis / Şube" className="input-dark" style={{ width: "100%" }} />
+                </div>
               </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <input value={lStorageLoc} onChange={(e) => setLStorageLoc(e.target.value)} placeholder="Saklandığı Yer (Kutu / Klasör / Bulut)" className="input-dark" />
+                <input value={lPerson} onChange={(e) => setLPerson(e.target.value)} placeholder="İsim (Kullanıcı Adı Soyadı)" className="input-dark" />
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <input value={lMsAccount} onChange={(e) => setLMsAccount(e.target.value)} placeholder="Microsoft Hesabı (örn. office1@firma.com)" className="input-dark" />
+                <input value={lMsPassword} onChange={(e) => setLMsPassword(e.target.value)} placeholder="Microsoft Hesap Şifresi" className="input-dark" />
+              </div>
+              <input value={lKey} onChange={(e) => setLKey(e.target.value)} placeholder="Key (25 Haneli Ürün Anahtarı)" className="input-dark" style={{ fontFamily: "monospace" }} />
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+                <div>
+                  <label style={{ fontSize: 11, color: "#a1a1aa", display: "block", marginBottom: 3 }}>Doğum Tarihi</label>
+                  <input value={lBirthDate} onChange={(e) => setLBirthDate(e.target.value)} placeholder="GG.AA.YYYY" className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, color: "#a1a1aa", display: "block", marginBottom: 3 }}>Bitiş Tarihi (opsiyonel)</label>
+                  <input type="date" value={lExpiry} onChange={(e) => setLExpiry(e.target.value)} className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, color: "#a1a1aa", display: "block", marginBottom: 3 }}>Koltuk Adedi</label>
+                  <input type="number" value={lSeats} onChange={(e) => setLSeats(Number(e.target.value) || 1)} className="input-dark" style={{ width: "100%" }} />
+                </div>
+              </div>
+              <input value={lNotes} onChange={(e) => setLNotes(e.target.value)} placeholder="Not (isteğe bağlı)" className="input-dark" />
               <div>
                 <label style={{ fontSize: 11.5, color: "#a1a1aa", display: "block", marginBottom: 4 }}>
-                  Hangi İşletme / Cihaza Atanacak? ({lDeviceIds.length} seçili — Envanter Excel&apos;ine otomatik işlenir)
+                  Hangi İşletme / Cihaza Atanacak? ({lDeviceIds.length} seçili — Eşleştirme &amp; Bilgisayarlar sekmesine otomatik işlenir)
                 </label>
-                <div style={{ maxHeight: 150, overflowY: "auto", background: "#141417", border: "1px solid #27272a", borderRadius: 7, padding: 8, display: "grid", gap: 5 }}>
+                <div style={{ maxHeight: 135, overflowY: "auto", background: "#141417", border: "1px solid #27272a", borderRadius: 7, padding: 8, display: "grid", gap: 5 }}>
                   {devices.length === 0 ? (
                     <span style={{ fontSize: 12, color: "#71717a" }}>Kayıtlı cihaz bulunamadı.</span>
                   ) : (
@@ -1015,23 +962,43 @@ export function AssetsModuleView({
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
                 <button onClick={() => setShowAddLicModal(false)} className="btn-dark">İptal</button>
                 <button
-                  disabled={!lName.trim() || !lExpiry}
+                  disabled={!lName.trim()}
                   onClick={async () => {
+                    const expIso = lExpiry
+                      ? new Date(lExpiry).toISOString()
+                      : new Date(Date.now() + 3650 * 86400 * 1000).toISOString();
                     await authFetch(`${apiBase}/api/licenses`, {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
                         softwareName: lName.trim(),
                         licenseKey: lKey.trim() || "-",
-                        tier: lVendor.trim() || "Standard",
-                        billingCycle: lType || "Yıllık",
+                        tier: lType.trim() || "Standart",
+                        billingCycle: lVendor.trim() || "Tek Seferlik",
                         totalSeats: lSeats,
                         assignedDeviceIds: lDeviceIds,
-                        expiryDate: new Date(lExpiry).toISOString()
+                        purchaseDate: lPurchaseDate,
+                        companyName: lCompany.trim(),
+                        location: lLocation.trim(),
+                        storageLocation: lStorageLoc.trim(),
+                        assignedPerson: lPerson.trim(),
+                        microsoftAccount: lMsAccount.trim(),
+                        accountPassword: lMsPassword.trim(),
+                        notes: lNotes.trim(),
+                        birthDate: lBirthDate.trim(),
+                        expiryDate: expIso
                       })
                     });
                     setLName("");
                     setLKey("");
+                    setLCompany("");
+                    setLLocation("");
+                    setLStorageLoc("");
+                    setLPerson("");
+                    setLMsAccount("");
+                    setLMsPassword("");
+                    setLNotes("");
+                    setLBirthDate("");
                     setLDeviceIds([]);
                     setShowAddLicModal(false);
                     onReload();
