@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { authFetch } from "../lib/authFetch";
 import { Organization } from "../types/api";
 
 export function AgentInstallerView({
@@ -24,6 +25,37 @@ export function AgentInstallerView({
   const [scriptShell, setScriptShell] = useState<"ps" | "bash">("ps");
   const [showShareModal, setShowShareModal] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState("");
+  const [uninstallKey, setUninstallKey] = useState("");
+  const [showUninstallKey, setShowUninstallKey] = useState(false);
+  const [rotatingKey, setRotatingKey] = useState(false);
+
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    authFetch(`${apiBase}/api/admin/uninstall-key`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.key) setUninstallKey(d.key);
+      })
+      .catch(() => {});
+  }, [apiBase, isSuperAdmin]);
+
+  const rotateUninstallKey = async () => {
+    setRotatingKey(true);
+    try {
+      const r = await authFetch(`${apiBase}/api/admin/uninstall-key/rotate`, { method: "POST" });
+      if (r.ok) {
+        const d = await r.json();
+        if (d?.key) {
+          setUninstallKey(d.key);
+          setShowUninstallKey(true);
+          setCopiedMsg("Yeni SuperAdmin kaldırma şifresi üretildi.");
+          setTimeout(() => setCopiedMsg(""), 3000);
+        }
+      }
+    } finally {
+      setRotatingKey(false);
+    }
+  };
 
   const origin = typeof window !== "undefined" ? window.location.origin : "https://envanter.medicom.net.tr";
   const platformId =
@@ -87,6 +119,34 @@ Start-Process -FilePath "$dir\\KURULUM-SERVIS.bat" -Verb RunAs -Wait`;
       {copiedMsg && (
         <div style={{ padding: "8px 12px", borderRadius: 8, background: "#14532d", color: "#4ade80", fontSize: 12.5, fontWeight: 600 }}>
           ✓ {copiedMsg}
+        </div>
+      )}
+
+      {/* SuperAdmin-Only Agent Uninstall Protection Key */}
+      {isSuperAdmin && (
+        <div className="card" style={{ padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", borderColor: "#7f1d1d" }}>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "#fca5a5" }}>🔒 SuperAdmin Ajan Kaldırma Şifresi (Tamper Koruması)</div>
+            <div style={{ fontSize: 11.5, color: "#a1a1aa", marginTop: 2 }}>
+              Ajan Görev Yöneticisi&apos;nden sonlandırılsa bile <strong>3 sn içinde otomatik geri başlar</strong>. Kaldırma işlemi (<code>KALDIR.bat</code>) yalnızca bu şifre ile yapılabilir.
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <code style={{ background: "#141417", border: "1px solid #2e2e33", padding: "6px 12px", borderRadius: 7, fontSize: 13.5, fontWeight: 700, color: "#fafafa", letterSpacing: 1 }}>
+              {uninstallKey ? (showUninstallKey ? uninstallKey : "MDC-••••-••••") : "Yükleniyor..."}
+            </code>
+            <button onClick={() => setShowUninstallKey((v) => !v)} className="btn-dark" style={{ fontSize: 12 }}>
+              {showUninstallKey ? "Gizle" : "👁 Göster"}
+            </button>
+            {uninstallKey && (
+              <button onClick={() => copyText(uninstallKey, "SuperAdmin kaldırma şifresi kopyalandı.")} className="btn-dark" style={{ fontSize: 12 }}>
+                📋 Kopyala
+              </button>
+            )}
+            <button disabled={rotatingKey} onClick={rotateUninstallKey} className="btn-dark" style={{ fontSize: 12, color: "#fbbf24" }}>
+              {rotatingKey ? "⏳..." : "🔄 Yeni Şifre Üret"}
+            </button>
+          </div>
         </div>
       )}
 

@@ -68,7 +68,33 @@ static void RunWindowsServiceInstaller(bool install)
 
     if (!install)
     {
-        Console.WriteLine("BT Takip Arka Plan Servisi kaldiriliyor...");
+        Console.WriteLine("================================================================");
+        Console.WriteLine("  BT Takip — Ajan Kaldirma (Yalnizca SuperAdmin Yetkisi)");
+        Console.WriteLine("================================================================");
+        Console.Write("SuperAdmin Kaldirma Sifresini girin: ");
+        var typedKey = (Console.ReadLine() ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(typedKey))
+        {
+            Console.WriteLine("[HATA] Kaldirma sifresi bos birakilamaz. Islem iptal edildi.");
+            Console.WriteLine("Cikmak icin Enter tusuna basin...");
+            Console.ReadLine();
+            return;
+        }
+
+        var verifyUrl = ResolveServerUrlForUninstall(installDir, srcDir);
+        Console.WriteLine($"Sifre sunucu uzerinden dogrulaniyor ({verifyUrl})...");
+        var (verified, verifyMsg) = VerifyUninstallKeyWithServer(verifyUrl, typedKey);
+        if (!verified)
+        {
+            Console.WriteLine($"[RED] {verifyMsg}");
+            Console.WriteLine("Ajan yalnizca SuperAdmin tarafindan kaldirilabilir.");
+            Console.WriteLine("Cikmak icin Enter tusuna basin...");
+            Console.ReadLine();
+            return;
+        }
+
+        Console.WriteLine("SuperAdmin dogrulamasi basarili. Ajan ve bekci gorevi kaldiriliyor...");
+        RunTool("schtasks.exe", "/Delete /TN \"BTTakipAgentWatchdog\" /F");
         RunSc($"stop {serviceName}");
         Thread.Sleep(2500);
         RunSc($"delete {serviceName}");
@@ -78,7 +104,7 @@ static void RunWindowsServiceInstaller(bool install)
                 Directory.Delete(installDir, recursive: true);
         }
         catch { }
-        Console.WriteLine("BT Takip Arka Plan Servisi kaldirildi.");
+        Console.WriteLine("BT Takip Arka Plan Servisi basariyla kaldirildi.");
         Console.WriteLine("Cikmak icin Enter tusuna basin...");
         Console.ReadLine();
         return;
@@ -136,7 +162,17 @@ static void RunWindowsServiceInstaller(bool install)
         return;
     }
     RunSc($"description {serviceName} \"Medicom BT Takip arka plan envanter ve telemetri ajani.\"");
-    RunSc($"failure {serviceName} reset= 86400 actions= restart/5000/restart/10000/restart/30000");
+    // 3-second instant auto-restart if killed from Task Manager or crashed
+    RunSc($"failure {serviceName} reset= 60 actions= restart/3000/restart/3000/restart/3000");
+    RunSc($"failureflag {serviceName} 1");
+
+    // Lock folder ACLs so standard users cannot delete/modify agent binaries
+    RunTool("icacls.exe", $"\"{installDir}\" /inheritance:r /grant:r \"SYSTEM:(OI)(CI)F\" \"Administrators:(OI)(CI)F\" \"Users:(OI)(CI)RX\"");
+
+    // 5-minute SYSTEM Scheduled Task Watchdog: re-enables and restarts service if stopped or disabled
+    RunTool("schtasks.exe", "/Delete /TN \"BTTakipAgentWatchdog\" /F");
+    RunTool("schtasks.exe",
+        $"/Create /TN \"BTTakipAgentWatchdog\" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR \"cmd.exe /c sc config {serviceName} start= auto & sc start {serviceName}\"");
 
     Console.WriteLine("[4/4] Servis baslatiliyor...");
     var (startOk, startOut) = RunSc($"start {serviceName}");
@@ -174,7 +210,9 @@ static void RunWindowsServiceInstaller(bool install)
     Console.ReadLine();
 }
 
-static (bool Ok, string Output) RunSc(string arguments)
+static (bool Ok, string Output) RunSc(string arguments) => RunTool("sc.exe", arguments);
+
+static (bool Ok, string Output) RunTool(string fileName, string arguments)
 {
     try
     {
@@ -182,7 +220,7 @@ static (bool Ok, string Output) RunSc(string arguments)
         {
             StartInfo = new ProcessStartInfo
             {
-                FileName = "sc.exe",
+                FileName = fileName,
                 Arguments = arguments,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -199,5 +237,44 @@ static (bool Ok, string Output) RunSc(string arguments)
     catch (Exception ex)
     {
         return (false, ex.Message);
+    }
+}
+
+static string ResolveServerUrlForUninstall(string installDir, string srcDir)
+{
+    foreach (var cfgPath in new[] { Path.Combine(installDir, "agent-config.json"), Path.Combine(srcDir, "agent-config.json") })
+    {
+        try
+        {
+            if (!File.Exists(cfgPath)) continue;
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(cfgPath));
+            if (doc.RootElement.TryGetProperty("ServerUrl", out var u) && !string.IsNullOrWhiteSpace(u.GetString()))
+                return u.GetString()!.TrimEnd('/');
+        }
+        catch { }
+    }
+    return "https://envanter.medicom.net.tr";
+}
+
+static (bool Valid, string Message) VerifyUninstallKeyWithServer(string serverUrl, string key)
+{
+    try
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { key });
+        using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+        var resp = http.PostAsync($"{serverUrl}/api/devices/verify-uninstall-key", content).GetAwaiter().GetResult();
+        if (!resp.IsSuccessStatusCode)
+            return (false, $"Sunucu dogrulama hatasi (HTTP {(int)resp.StatusCode}).");
+        var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        using var doc = System.Text.Json.JsonDocument.Parse(body);
+        var ok = doc.RootElement.TryGetProperty("valid", out var v) && v.GetBoolean();
+        return ok
+            ? (true, "Dogrulandi.")
+            : (false, "Gecersiz SuperAdmin kaldirma sifresi!");
+    }
+    catch (Exception ex)
+    {
+        return (false, $"Sunucuya ulasilamadi ({ex.Message}). Internet baglantisi olmadan kaldirma yapilamaz.");
     }
 }

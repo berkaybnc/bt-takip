@@ -26,6 +26,34 @@ public sealed class Worker(
         catch { }
     }
 
+    private static void EnsureWindowsServiceResilience()
+    {
+        if (!System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
+            return;
+        try
+        {
+            static void RunSilent(string file, string args)
+            {
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = file,
+                    Arguments = args,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                });
+                p?.WaitForExit(5000);
+            }
+
+            RunSilent("sc.exe", "failure BTTakipAgent reset= 60 actions= restart/3000/restart/3000/restart/3000");
+            RunSilent("sc.exe", "failureflag BTTakipAgent 1");
+            RunSilent("schtasks.exe",
+                "/Create /TN \"BTTakipAgentWatchdog\" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR \"cmd.exe /c sc config BTTakipAgent start= auto & sc start BTTakipAgent\"");
+        }
+        catch { }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var serverUrl = configuration["Agent:ServerUrl"] ?? "https://envanter.medicom.net.tr";
@@ -34,6 +62,7 @@ public sealed class Worker(
         var tickCount = 0;
 
         WriteAgentLog($"Agent v{AgentAutoUpdater.CurrentVersion} starting. BaseDir={AppContext.BaseDirectory}");
+        EnsureWindowsServiceResilience();
 
         // Auto-load agent-config.json placed next to the executable or working directory
         try

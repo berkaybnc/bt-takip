@@ -84,14 +84,61 @@ public sealed class EnterpriseSecurityService
         };
     }
 
-    // --- Ransomware Protection ---
+    // --- Ransomware Protection & SuperAdmin Uninstall Key ---
     private const string RansomwareFile = "ransomware-alerts.json";
+    private const string UninstallKeyFile = "uninstall-key.json";
+    private UninstallKeyRecord _uninstallKey;
 
     public EnterpriseSecurityService(CveCatalogService cveCatalog)
     {
         _cveCatalog = cveCatalog;
         foreach (var a in PersistentStoreHelper.Load<List<RansomwareAlertDto>>(RansomwareFile) ?? [])
             _ransomwareAlerts.Enqueue(a);
+
+        var loadedKey = PersistentStoreHelper.Load<UninstallKeyRecord>(UninstallKeyFile);
+        if (loadedKey is not null && !string.IsNullOrWhiteSpace(loadedKey.Key))
+        {
+            _uninstallKey = loadedKey;
+        }
+        else
+        {
+            _uninstallKey = new UninstallKeyRecord { Key = GenerateUninstallKey(), UpdatedAtUtc = DateTime.UtcNow };
+            PersistentStoreHelper.Save(UninstallKeyFile, _uninstallKey);
+        }
+    }
+
+    public UninstallKeyRecord GetUninstallKey() => _uninstallKey;
+
+    public UninstallKeyRecord RotateUninstallKey()
+    {
+        _uninstallKey = new UninstallKeyRecord { Key = GenerateUninstallKey(), UpdatedAtUtc = DateTime.UtcNow };
+        PersistentStoreHelper.Save(UninstallKeyFile, _uninstallKey);
+        return _uninstallKey;
+    }
+
+    public bool VerifyUninstallKey(string? candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate)) return false;
+        var a = Encoding.UTF8.GetBytes(candidate.Trim().ToUpperInvariant());
+        var b = Encoding.UTF8.GetBytes(_uninstallKey.Key.Trim().ToUpperInvariant());
+        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
+    }
+
+    private static string GenerateUninstallKey()
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var chars = new char[8];
+        Span<byte> buf = stackalloc byte[8];
+        RandomNumberGenerator.Fill(buf);
+        for (var i = 0; i < 8; i++)
+            chars[i] = alphabet[buf[i] % alphabet.Length];
+        return $"MDC-{new string(chars[..4])}-{new string(chars[4..])}";
+    }
+
+    public sealed class UninstallKeyRecord
+    {
+        public string Key { get; set; } = string.Empty;
+        public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
     }
 
     public RansomwareAlertDto RecordRansomwareAlert(RansomwareAlertDto alert)
