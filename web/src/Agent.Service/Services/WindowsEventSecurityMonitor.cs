@@ -11,7 +11,10 @@ namespace Agent.Service.Services;
 public static class WindowsEventSecurityMonitor
 {
     private static readonly string[] SuspiciousScriptIndicators =
-        ["-EncodedCommand", "ExecutionPolicy", "Hidden", "Net.WebClient", "ScriptBlock"];
+        ["-EncodedCommand", "-enc ", "DownloadString", "FromBase64String", "Invoke-Expression", "IEX(", "Net.WebClient"];
+
+    private static readonly string[] BenignAgentPatterns =
+        ["Get-WinEvent", "SoftwareLicensingProduct", "MSAcpi_ThermalZoneTemperature", "Win32_ComputerSystem", "AntiVirusProduct", "MSStorageDriver_FailurePredictStatus"];
 
     public static List<SecurityEventDto> EvaluateEventLogRules(string deviceId, string hostname)
     {
@@ -74,6 +77,8 @@ public static class WindowsEventSecurityMonitor
                 "ForEach-Object { ($_.Message -replace '\\r?\\n',' ') }");
             foreach (var line in SplitLines(psRaw))
             {
+                if (BenignAgentPatterns.Any(b => line.Contains(b, StringComparison.OrdinalIgnoreCase)))
+                    continue;
                 var matched = SuspiciousScriptIndicators.FirstOrDefault(tok => line.Contains(tok, StringComparison.OrdinalIgnoreCase));
                 if (matched is not null)
                 {
