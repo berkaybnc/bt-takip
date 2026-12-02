@@ -100,13 +100,102 @@ public static class AgentCommandRunner
         string serverUrl,
         CancellationToken ct)
     {
+        // Primary: nearest Cloudflare Edge (measures true ISP speed ~500+ Mbps without consuming VPS bandwidth)
+        var cfResult = await MeasureAgainstCloudflareEdgeAsync(ct);
+        if (cfResult.DownloadMbps > 0)
+            return cfResult;
+
+        // Fallback: self-hosted BT Takip server endpoints
+        return await MeasureAgainstSelfServerAsync(serverUrl, ct);
+    }
+
+    private static async Task<(double DownloadMbps, double UploadMbps, double PingMs)> MeasureAgainstCloudflareEdgeAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var handler = new SocketsHttpHandler { MaxConnectionsPerServer = 8 };
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("BTTakip-Agent/1.2");
+
+            // 1 warmup + 3 measured pings -> lowest clean RTT
+            using (await http.GetAsync("https://speed.cloudflare.com/__down?bytes=0", ct)) { }
+            var bestPing = double.MaxValue;
+            for (var i = 0; i < 3; i++)
+            {
+                var swPing = Stopwatch.StartNew();
+                using var resp = await http.GetAsync($"https://speed.cloudflare.com/__down?bytes=0&i={i}", ct);
+                swPing.Stop();
+                if (resp.IsSuccessStatusCode && swPing.Elapsed.TotalMilliseconds < bestPing)
+                    bestPing = swPing.Elapsed.TotalMilliseconds;
+            }
+            var pingMs = Math.Round(bestPing == double.MaxValue ? 0 : bestPing, 1);
+
+            // Multi-stream download: 4 parallel x 15 MB = 60 MB (saturates 500-1000 Mbps links accurately)
+            const int downStreams = 4;
+            const int downBytesEach = 15_000_000;
+            var swDown = Stopwatch.StartNew();
+            var downTasks = Enumerable.Range(0, downStreams)
+                .Select(async i =>
+                {
+                    using var resp = await http.GetAsync(
+                        $"https://speed.cloudflare.com/__down?bytes={downBytesEach}&s={i}&r={Guid.NewGuid():N}",
+                        HttpCompletionOption.ResponseHeadersRead,
+                        ct);
+                    if (!resp.IsSuccessStatusCode) return 0L;
+                    await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+                    var buf = new byte[64 * 1024];
+                    long readTotal = 0;
+                    int n;
+                    while ((n = await stream.ReadAsync(buf, ct)) > 0) readTotal += n;
+                    return readTotal;
+                })
+                .ToArray();
+            var downResults = await Task.WhenAll(downTasks);
+            swDown.Stop();
+            var totalDownBytes = downResults.Sum();
+            var downMbps = swDown.Elapsed.TotalSeconds > 0.05
+                ? Math.Round((totalDownBytes * 8.0) / (swDown.Elapsed.TotalSeconds * 1_000_000.0), 2)
+                : 0;
+
+            // Multi-stream upload: 4 parallel x 5 MB = 20 MB
+            const int upStreams = 4;
+            var payload = new byte[5 * 1024 * 1024];
+            Random.Shared.NextBytes(payload);
+            var swUp = Stopwatch.StartNew();
+            var upTasks = Enumerable.Range(0, upStreams)
+                .Select(async i =>
+                {
+                    using var content = new ByteArrayContent(payload);
+                    content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+                    using var resp = await http.PostAsync($"https://speed.cloudflare.com/__up?s={i}", content, ct);
+                    return resp.IsSuccessStatusCode ? (long)payload.Length : 0L;
+                })
+                .ToArray();
+            var upResults = await Task.WhenAll(upTasks);
+            swUp.Stop();
+            var totalUpBytes = upResults.Sum();
+            var upMbps = swUp.Elapsed.TotalSeconds > 0.05
+                ? Math.Round((totalUpBytes * 8.0) / (swUp.Elapsed.TotalSeconds * 1_000_000.0), 2)
+                : 0;
+
+            return (downMbps, upMbps, pingMs);
+        }
+        catch
+        {
+            return (0, 0, 0);
+        }
+    }
+
+    private static async Task<(double DownloadMbps, double UploadMbps, double PingMs)> MeasureAgainstSelfServerAsync(
+        string serverUrl,
+        CancellationToken ct)
+    {
         try
         {
             using var handler = new SocketsHttpHandler { MaxConnectionsPerServer = 8 };
             using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) };
             var baseUrl = serverUrl.TrimEnd('/');
 
-            // 1 warmup ping (establishes TLS/HTTP2) + 3 measured pings -> take lowest clean RTT
             using (await http.GetAsync($"{baseUrl}/api/speedtest/ping", ct)) { }
             var bestPing = double.MaxValue;
             for (var i = 0; i < 3; i++)
@@ -119,7 +208,6 @@ public static class AgentCommandRunner
             }
             var pingMs = Math.Round(bestPing == double.MaxValue ? 0 : bestPing, 1);
 
-            // Multi-stream download (4 parallel x 4 MB = 16 MB) to saturate link past TCP slow-start
             const int downStreams = 4;
             const int downMbEach = 4;
             var swDown = Stopwatch.StartNew();
@@ -133,7 +221,6 @@ public static class AgentCommandRunner
                 ? Math.Round((totalDownBytes * 8.0) / (swDown.Elapsed.TotalSeconds * 1_000_000.0), 2)
                 : 0;
 
-            // Multi-stream upload (4 parallel x 2 MB = 8 MB)
             const int upStreams = 4;
             var payload = new byte[2 * 1024 * 1024];
             Random.Shared.NextBytes(payload);

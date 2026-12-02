@@ -1720,15 +1720,16 @@ app.MapPost("/api/resellers/{resellerOrgId}/allocate-seats", (string resellerOrg
 });
 
 // --- SpeedTest Endpoints (Phase 3.3) ---
+var precomputedSpeedPayload = new byte[16 * 1024 * 1024];
+Random.Shared.NextBytes(precomputedSpeedPayload);
+
 app.MapGet("/api/speedtest/ping", () => Results.Ok(new { pong = true, utc = DateTime.UtcNow }));
 
 app.MapGet("/api/speedtest/download", (HttpContext ctx, int? mb) =>
 {
     ctx.Response.Headers.CacheControl = "no-store, no-cache, no-transform";
-    var sizeMb = Math.Clamp(mb ?? 4, 1, 16);
-    var payload = new byte[sizeMb * 1024 * 1024];
-    Random.Shared.NextBytes(payload);
-    return Results.File(payload, "application/octet-stream", "speedtest.bin");
+    var sizeBytes = Math.Clamp(mb ?? 4, 1, 16) * 1024 * 1024;
+    return Results.File(precomputedSpeedPayload.AsMemory(0, sizeBytes).ToArray(), "application/octet-stream", "speedtest.bin");
 });
 
 app.MapPost("/api/speedtest/upload", async (HttpContext ctx) =>
