@@ -370,7 +370,6 @@ export function AssetsModuleView({
 
       const agentRows = filtered.filter((r) => !r.isManual);
       const pcRows: (string | number)[][] = [];
-      const matchRows: (string | number)[][] = [];
       const extraDeviceLicRows: (string | number)[][] = [];
       const msSeen = new Set<string>();
       const msRows: (string | number)[][] = [];
@@ -485,7 +484,6 @@ export function AssetsModuleView({
           otherApps || "-"
         ]);
 
-        // ===== 3. SEKME: Eşleştirme (PC <-> Office / Microsoft Lisans + pw + key) =====
         const officeLic =
           deviceAssignedLics.find((l) =>
             ["office", "microsoft", "365", "word", "excel"].some((kw) => l.softwareName.toLowerCase().includes(kw)) ||
@@ -494,18 +492,7 @@ export function AssetsModuleView({
 
         const msAcctForDev = officeLic?.microsoftAccount || d?.microsoftAccount || "";
         const msPwdForDev = officeLic?.accountPassword || d?.microsoftPassword || "";
-        const keyForDev = officeLic?.licenseKey || "";
         addMsAccount(msAcctForDev, msPwdForDev);
-
-        matchRows.push([
-          r.name,
-          userDisplay,
-          d?.previousUser || "-",
-          inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-" ? inv.officeLicenseInfo : appValues["Office"],
-          msAcctForDev || officeLic?.softwareName || "-",
-          msPwdForDev || "-",
-          keyForDev || "-"
-        ]);
 
         // If device has Microsoft account / Office info on itself but no manual license row yet, include in Lisanslar sheet too
         if (!officeLic && (d?.microsoftAccount || (inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-"))) {
@@ -569,27 +556,15 @@ export function AssetsModuleView({
         ...extraDeviceLicRows
       ];
 
-      // ===== 3. SEKME: Eşleştirme =====
-      const matchHeaders = [
-        "PC İsmi",
-        "Kullanıcı",
-        "Eski Kullanıcı",
-        "Office",
-        "Lisans",
-        "pw",
-        "key"
-      ];
-
-      // ===== 4. SEKME: Microsoft Giriş Bilgileri =====
+      // ===== 3. SEKME: Microsoft Giriş Bilgileri =====
       const msHeaders = ["HESAP ADI", "ŞİFRE"];
 
       downloadMultiSheetExcel("firma-tam-envanteri.xlsx", [
         { name: "Bilgisayarlar", headers: pcHeaders, rows: pcRows },
         { name: "Lisanslar", headers: licHeaders, rows: licRows },
-        { name: "Eşleştirme", headers: matchHeaders, rows: matchRows },
         { name: "Microsoft Giriş Bilgileri", headers: msHeaders, rows: msRows }
       ]);
-      flash("4 sekmeli Tam Envanter Excel'i indirildi");
+      flash("3 sekmeli Tam Envanter Excel'i indirildi");
     };
 
     const submitAsset = async (e: React.FormEvent) => {
