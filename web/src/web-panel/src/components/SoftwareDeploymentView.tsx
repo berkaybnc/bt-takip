@@ -27,6 +27,7 @@ interface SwDeployment {
   mode: string;
   targetDeviceIds: string[];
   status: string;
+  lastOutput?: string;
   createdBy: string;
   createdAtUtc: string;
 }
@@ -60,11 +61,7 @@ interface SwBundle {
 
 const CATALOG_PACKAGES = [
   { name: "Google Chrome", version: "131.0", slug: "google-chrome", category: "Tarayıcı", size: "108 MB" },
-  { name: "Mozilla Firefox", version: "133.0", slug: "mozilla-firefox", category: "Tarayıcı", size: "64 MB" },
-  { name: "7-Zip", version: "24.08", slug: "7-zip", category: "Yardımcı Araç", size: "1.6 MB" },
-  { name: "Notepad++", version: "8.7.4", slug: "notepad-plus-plus", category: "Yardımcı Araç", size: "6.6 MB" },
-  { name: "Adobe Acrobat Reader", version: "24.004", slug: "adobe-reader", category: "Verimlilik", size: "240 MB" },
-  { name: "VLC Media Player", version: "3.0.21", slug: "vlc-media-player", category: "Medya", size: "42 MB" },
+  { name: "7-Zip", version: "24.09", slug: "7-zip", category: "Yardımcı Araç", size: "1.6 MB" },
   { name: "WinRAR", version: "7.01", slug: "winrar", category: "Yardımcı Araç", size: "3.7 MB" },
   { name: "RustDesk", version: "1.3.5", slug: "rustdesk", category: "Uzak Erişim", size: "18 MB" }
 ];
@@ -155,7 +152,7 @@ export function SoftwareDeploymentView({
   }, [apiBase, scopeQs]);
 
   const dispatchDeployment = async () => {
-    if (!showDeployModal) return;
+    if (!showDeployModal || deployTargets.length === 0) return;
     const r = await authFetch(`${apiBase}/api/software/deployments${scopeQs}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -163,14 +160,15 @@ export function SoftwareDeploymentView({
         packageName: showDeployModal.pkgName,
         packageVersion: showDeployModal.pkgVer,
         mode: showDeployModal.mode,
-        targetDeviceIds: deployTargets.length > 0 ? deployTargets : devices.map((d) => d.deviceId),
+        targetDeviceIds: deployTargets,
         status: "Kuyrukta"
       })
     });
     if (r.ok) {
+      const created = await r.json().catch(() => null);
       setShowDeployModal(null);
       setDeployTargets([]);
-      flash(`${showDeployModal.pkgName} dağıtım kuyruğuna alındı`);
+      flash(`${showDeployModal.pkgName}: ${created?.status || "dağıtım gönderildi"}`);
       loadAll();
     }
   };
@@ -326,24 +324,38 @@ export function SoftwareDeploymentView({
         {/* Modal: Dağıt */}
         {showDeployModal && (
           <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, padding: 16 }}>
-            <div className="card" style={{ width: "100%", maxWidth: 440, padding: 20, display: "grid", gap: 12 }}>
+            <div className="card" style={{ width: "100%", maxWidth: 460, padding: 20, display: "grid", gap: 12 }}>
               <h3 style={{ margin: 0, fontSize: 16 }}>{showDeployModal.pkgName} v{showDeployModal.pkgVer} — Dağıt</h3>
-              <div style={{ fontSize: 12, color: "#a1a1aa" }}>Hedef cihazları seçin (boş bırakılırsa tüm cihazlara dağıtılır):</div>
-              <div style={{ maxHeight: 200, overflowY: "auto", display: "grid", gap: 6 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: 12, color: "#a1a1aa" }}>Kurulum yapılacak hedef cihazları seçin ({deployTargets.length} seçili):</span>
+                <button
+                  type="button"
+                  onClick={() => setDeployTargets(devices.filter((d) => d.isOnline).map((d) => d.deviceId))}
+                  className="btn-dark"
+                  style={{ fontSize: 11, padding: "4px 8px" }}
+                >
+                  Tüm Çevrimiçileri Seç
+                </button>
+              </div>
+              <div style={{ maxHeight: 220, overflowY: "auto", display: "grid", gap: 6 }}>
                 {devices.map((d) => (
-                  <label key={d.deviceId} style={{ display: "flex", gap: 8, fontSize: 12.5, padding: 6, background: "#141417", borderRadius: 6, cursor: "pointer" }}>
+                  <label key={d.deviceId} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, padding: 6, background: "#141417", borderRadius: 6, cursor: "pointer" }}>
                     <input
                       type="checkbox"
                       checked={deployTargets.includes(d.deviceId)}
                       onChange={(e) => setDeployTargets((prev) => (e.target.checked ? [...prev, d.deviceId] : prev.filter((x) => x !== d.deviceId)))}
                     />
-                    <span>{d.hostname} ({d.isOnline ? "Çevrimiçi" : "Çevrimdışı"})</span>
+                    <span>
+                      {d.companyName ? `[${d.companyName}] ` : ""}{d.hostname} ({d.isOnline ? "Çevrimiçi" : "Çevrimdışı"})
+                    </span>
                   </label>
                 ))}
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                <button onClick={() => setShowDeployModal(null)} className="btn-dark">İptal</button>
-                <button onClick={dispatchDeployment} className="btn-accent">Dağıtımı Başlat</button>
+                <button onClick={() => { setShowDeployModal(null); setDeployTargets([]); }} className="btn-dark">İptal</button>
+                <button disabled={deployTargets.length === 0} onClick={dispatchDeployment} className="btn-accent" style={{ opacity: deployTargets.length === 0 ? 0.5 : 1 }}>
+                  Dağıtımı Başlat
+                </button>
               </div>
             </div>
           </div>
@@ -363,6 +375,7 @@ export function SoftwareDeploymentView({
             <div style={{ fontSize: 12, color: "#a1a1aa" }}>Paketleri ajanlara dağıtın ve kurulum ilerlemesini takip edin.</div>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={loadAll} className="btn-dark">🔄 Yenile</button>
             <button onClick={() => setShowDeployModal({ pkgName: "Google Chrome", pkgVer: "131.0", mode: "Hızlı Dağıtım" })} className="btn-accent">⚡ Hızlı Dağıtım</button>
             <button onClick={() => setShowDeployModal({ pkgName: "Google Chrome", pkgVer: "131.0", mode: "Ringli Dağıtım" })} className="btn-dark">🎯 Ringli Dağıtım</button>
           </div>
@@ -396,6 +409,11 @@ export function SoftwareDeploymentView({
                 <div>Hedef Sayısı: {selectedDeploy.targetDeviceIds.length} cihaz</div>
                 <div>Başlatan: {selectedDeploy.createdBy}</div>
                 <div>Tarih: {new Date(selectedDeploy.createdAtUtc).toLocaleString("tr-TR")}</div>
+                {selectedDeploy.lastOutput && (
+                  <div style={{ marginTop: 6, padding: 10, borderRadius: 6, background: "#141417", border: "1px solid #2a2a2e", fontFamily: "monospace", fontSize: 12, color: "#d4d4d8", whiteSpace: "pre-wrap" }}>
+                    {selectedDeploy.lastOutput}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -407,16 +425,31 @@ export function SoftwareDeploymentView({
               <h3 style={{ margin: 0, fontSize: 16 }}>{showDeployModal.mode} — Paket Seç</h3>
               <select
                 value={showDeployModal.pkgName}
-                onChange={(e) => setShowDeployModal({ ...showDeployModal, pkgName: e.target.value })}
+                onChange={(e) => {
+                  const found = CATALOG_PACKAGES.find((p) => p.name === e.target.value);
+                  setShowDeployModal({ ...showDeployModal, pkgName: e.target.value, pkgVer: found?.version || showDeployModal.pkgVer });
+                }}
                 className="input-dark"
               >
                 {CATALOG_PACKAGES.map((p) => (
                   <option key={p.slug} value={p.name}>{p.name} (v{p.version})</option>
                 ))}
               </select>
+              <div style={{ maxHeight: 180, overflowY: "auto", display: "grid", gap: 6 }}>
+                {devices.map((d) => (
+                  <label key={d.deviceId} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, padding: 6, background: "#141417", borderRadius: 6, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={deployTargets.includes(d.deviceId)}
+                      onChange={(e) => setDeployTargets((prev) => (e.target.checked ? [...prev, d.deviceId] : prev.filter((x) => x !== d.deviceId)))}
+                    />
+                    <span>{d.companyName ? `[${d.companyName}] ` : ""}{d.hostname} ({d.isOnline ? "Çevrimiçi" : "Çevrimdışı"})</span>
+                  </label>
+                ))}
+              </div>
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                <button onClick={() => setShowDeployModal(null)} className="btn-dark">İptal</button>
-                <button onClick={dispatchDeployment} className="btn-accent">Başlat</button>
+                <button onClick={() => { setShowDeployModal(null); setDeployTargets([]); }} className="btn-dark">İptal</button>
+                <button disabled={deployTargets.length === 0} onClick={dispatchDeployment} className="btn-accent" style={{ opacity: deployTargets.length === 0 ? 0.5 : 1 }}>Başlat</button>
               </div>
             </div>
           </div>

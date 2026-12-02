@@ -729,12 +729,80 @@ app.MapGet("/api/software/deployments", (HttpContext ctx, string? customerToken,
     var (user, scope) = ResolveScope(ctx, auth, customerToken);
     return user is null ? Results.Unauthorized() : Results.Ok(ops.GetDeployments(scope));
 });
-app.MapPost("/api/software/deployments", (HttpContext ctx, string? customerToken, PackageDeploymentRecord body, AuthService auth, OperationsStoreService ops) =>
+app.MapPost("/api/software/deployments", async (
+    HttpContext ctx,
+    string? customerToken,
+    PackageDeploymentRecord body,
+    AuthService auth,
+    OperationsStoreService ops,
+    DeviceStore store,
+    IHubContext<AgentHub, IAgentClient> hub) =>
 {
     var (user, scope) = ResolveScope(ctx, auth, customerToken);
     if (user is null) return Results.Unauthorized();
+    if (body.TargetDeviceIds is null || body.TargetDeviceIds.Count == 0)
+        return Results.BadRequest(new { error = "En az bir hedef cihaz seçmelisiniz." });
+
     body.CreatedBy = user.Email;
-    return Results.Ok(ops.AddDeployment(scope, body));
+    var pkgLower = (body.PackageName ?? string.Empty).Trim().ToLowerInvariant();
+    var installCmd = pkgLower switch
+    {
+        var s when s.Contains("chrome") => "catalog:google-chrome",
+        var s when s.Contains("7-zip") || s.Contains("7zip") => "catalog:7-zip",
+        var s when s.Contains("winrar") => "catalog:winrar",
+        var s when s.Contains("rustdesk") => "catalog:rustdesk",
+        _ => string.Empty
+    };
+
+    if (string.IsNullOrWhiteSpace(installCmd))
+    {
+        var customPkg = ops.GetPackages(scope).FirstOrDefault(p =>
+            string.Equals(p.Name, body.PackageName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(p.Slug, body.PackageName, StringComparison.OrdinalIgnoreCase));
+        if (customPkg is not null && !string.IsNullOrWhiteSpace(customPkg.FileName))
+            installCmd = customPkg.FileName;
+    }
+
+    var saved = ops.AddDeployment(scope, body);
+    var dispatched = 0;
+
+    if (!string.IsNullOrWhiteSpace(installCmd))
+    {
+        var cmd = new SoftwareDeploymentCommandDto
+        {
+            DeploymentId = saved.Id,
+            PackageId = saved.Id,
+            PackageName = saved.PackageName,
+            InstallCommand = installCmd,
+            DispatchedAtUtc = DateTime.UtcNow
+        };
+
+        foreach (var deviceId in saved.TargetDeviceIds.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var dev = store.GetDeviceRecord(deviceId);
+            if (dev is null || !dev.IsOnline || string.IsNullOrWhiteSpace(dev.ConnectionId))
+                continue;
+            if (!string.IsNullOrWhiteSpace(scope) && !string.Equals(dev.CustomerToken, scope, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            try
+            {
+                await hub.Clients.Client(dev.ConnectionId).DeploySoftwarePackage(cmd);
+                dispatched++;
+            }
+            catch { }
+        }
+    }
+
+    var initialStatus = string.IsNullOrWhiteSpace(installCmd)
+        ? "Desteklenmeyen paket"
+        : dispatched > 0
+            ? $"Kuruluyor ({dispatched} çevrimiçi cihaza gönderildi)"
+            : "Çevrimdışı (Seçili cihazlar şu an bağlı değil)";
+    ops.UpdateDeploymentStatus(saved.Id, initialStatus);
+    saved.Status = initialStatus;
+
+    return Results.Ok(saved);
 });
 
 app.MapGet("/api/software/maintenance-windows", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>

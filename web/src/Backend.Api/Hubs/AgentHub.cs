@@ -194,7 +194,12 @@ public sealed class AgentHub(
 
     public Task ReportDeploymentResult(string deploymentId, string deviceId, bool success, int exitCode, string output)
     {
-        ops.UpdateDeploymentStatus(deploymentId, success ? "Tamamlandı" : $"Başarısız (Kod {exitCode})");
+        var host = store.GetDeviceRecord(deviceId)?.LatestInventory?.Hostname ?? deviceId;
+        var summary = string.IsNullOrWhiteSpace(output) ? (success ? "Kurulum tamamlandı." : $"Hata kodu {exitCode}") : output.Trim();
+        ops.UpdateDeploymentStatus(
+            deploymentId,
+            success ? "Tamamlandı" : $"Başarısız (Kod {exitCode})",
+            $"[{host}] {summary}");
         logger.LogInformation("Deployment {DeploymentId} on {DeviceId}: Success={Success} Exit={ExitCode}",
             deploymentId, deviceId, success, exitCode);
         return Task.CompletedTask;

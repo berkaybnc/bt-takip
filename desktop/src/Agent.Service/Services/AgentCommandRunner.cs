@@ -20,6 +20,13 @@ public static class AgentCommandRunner
             var command = (cmd.InstallCommand ?? string.Empty).Trim();
             if (string.IsNullOrWhiteSpace(command)) return (false, -1, "Kurulum komutu boş.");
 
+            // On-demand built-in catalog packages (ONLY executed when explicitly triggered via Panel "Dağıt")
+            if (command.StartsWith("catalog:", StringComparison.OrdinalIgnoreCase))
+            {
+                var slug = command["catalog:".Length..].Trim().ToLowerInvariant();
+                return await ExecuteCatalogInstallAsync(slug, ct);
+            }
+
             if (command.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                 command.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
@@ -31,12 +38,16 @@ public static class AgentCommandRunner
                 var localPath = Path.Combine(tempDir, fileName);
 
                 using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("BTTakip-Agent/1.2");
                 await using (var fs = File.Create(localPath))
                 await using (var stream = await http.GetStreamAsync(uri, ct))
                     await stream.CopyToAsync(fs, ct);
 
                 if (localPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
-                    return await RunProcessAsync("msiexec", $"/i \"{localPath}\" /qn /norestart", ct);
+                {
+                    var res = await RunProcessAsync("msiexec", $"/i \"{localPath}\" /qn /norestart", ct);
+                    return (res.Ok || res.ExitCode == 3010, res.ExitCode, res.Output);
+                }
                 if (localPath.EndsWith(".deb", StringComparison.OrdinalIgnoreCase))
                     return await RunProcessAsync("dpkg", $"-i \"{localPath}\"", ct);
                 if (localPath.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase))
@@ -52,6 +63,234 @@ public static class AgentCommandRunner
         catch (Exception ex)
         {
             return (false, -1, ex.Message);
+        }
+    }
+
+    private static async Task<(bool Ok, int ExitCode, string Output)> ExecuteCatalogInstallAsync(string slug, CancellationToken ct)
+    {
+        switch (slug)
+        {
+            case "rustdesk":
+            {
+                var (installed, remoteId, _, details) = await RustDeskManager.EnsureInstalledAndConfigureAsync(null, ct);
+                var msg = string.IsNullOrWhiteSpace(remoteId) ? details : $"{details} (ID: {remoteId})";
+                return (installed, installed ? 0 : 1, msg);
+            }
+
+            case "google-chrome":
+            {
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                {
+                    var res = await DownloadAndInstallWindowsAsync(
+                        new[] { "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi" },
+                        "googlechromestandaloneenterprise64.msi",
+                        isMsi: true,
+                        exeSilentArgs: string.Empty,
+                        ct);
+                    if (res.Ok) return (true, res.ExitCode, "Google Chrome sessiz olarak kuruldu.");
+                    var wg = await TryWingetInstallAsync("Google.Chrome", ct);
+                    return wg.Ok ? (true, 0, "Google Chrome (winget) sessiz olarak kuruldu.") : res;
+                }
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                {
+                    return await DownloadAndInstallMacDmgAppAsync(
+                        "https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg",
+                        "googlechrome.dmg",
+                        "Google Chrome.app",
+                        ct);
+                }
+                return await RunProcessAsync("/bin/sh", "-c \"curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/chrome.deb && (dpkg -i /tmp/chrome.deb || apt-get install -f -y) && rm -f /tmp/chrome.deb\"", ct);
+            }
+
+            case "7-zip":
+            {
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                {
+                    var res = await DownloadAndInstallWindowsAsync(
+                        new[]
+                        {
+                            "https://www.7-zip.org/a/7z2409-x64.msi",
+                            "https://www.7-zip.org/a/7z2408-x64.msi"
+                        },
+                        "7zip-x64.msi",
+                        isMsi: true,
+                        exeSilentArgs: string.Empty,
+                        ct);
+                    if (res.Ok) return (true, res.ExitCode, "7-Zip sessiz olarak kuruldu.");
+                    var wg = await TryWingetInstallAsync("7zip.7zip", ct);
+                    return wg.Ok ? (true, 0, "7-Zip (winget) sessiz olarak kuruldu.") : res;
+                }
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                {
+                    var brew = await RunProcessAsync("/bin/sh", "-c \"brew install p7zip\"", ct);
+                    return brew.Ok ? (true, 0, "7-Zip (p7zip) Homebrew ile kuruldu.") : (false, brew.ExitCode, "macOS'ta 7-Zip kurulumu için Homebrew gerekli: " + brew.Output);
+                }
+                return await RunProcessAsync("/bin/sh", "-c \"apt-get update -qq && apt-get install -y p7zip-full\"", ct);
+            }
+
+            case "winrar":
+            {
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                {
+                    var res = await DownloadAndInstallWindowsAsync(
+                        new[]
+                        {
+                            "https://www.win-rar.com/fileadmin/winrar-versions/winrar/winrar-x64-701tr.exe",
+                            "https://www.rarlab.com/rar/winrar-x64-701.exe"
+                        },
+                        "winrar-x64.exe",
+                        isMsi: false,
+                        exeSilentArgs: "/S",
+                        ct);
+                    if (res.Ok) return (true, res.ExitCode, "WinRAR sessiz olarak kuruldu.");
+                    var wg = await TryWingetInstallAsync("RARLab.WinRAR", ct);
+                    return wg.Ok ? (true, 0, "WinRAR (winget) sessiz olarak kuruldu.") : res;
+                }
+                return (false, 1, "WinRAR yalnızca Windows cihazlarda desteklenir.");
+            }
+
+            default:
+                return (false, -1, $"Desteklenmeyen katalog paketi: {slug}");
+        }
+    }
+
+    private static async Task<(bool Ok, int ExitCode, string Output)> DownloadAndInstallWindowsAsync(
+        string[] urls,
+        string fileName,
+        bool isMsi,
+        string exeSilentArgs,
+        CancellationToken ct)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "bttakip-pkg");
+        Directory.CreateDirectory(tempDir);
+        var localPath = Path.Combine(tempDir, fileName);
+
+        var downloaded = false;
+        var lastError = string.Empty;
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("BTTakip-Agent/1.2");
+
+        foreach (var url in urls)
+        {
+            try
+            {
+                using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    lastError = $"HTTP {(int)resp.StatusCode} ({url})";
+                    continue;
+                }
+                await using (var fs = File.Create(localPath))
+                await using (var stream = await resp.Content.ReadAsStreamAsync(ct))
+                    await stream.CopyToAsync(fs, ct);
+
+                if (new FileInfo(localPath).Length > 100_000)
+                {
+                    downloaded = true;
+                    break;
+                }
+            }
+            catch (Exception ex)
+            {
+                lastError = ex.Message;
+            }
+        }
+
+        if (!downloaded)
+            return (false, -1, $"Kurulum dosyası indirilemedi: {lastError}");
+
+        try
+        {
+            if (isMsi)
+            {
+                var res = await RunProcessAsync("msiexec.exe", $"/i \"{localPath}\" /qn /norestart", ct);
+                var ok = res.Ok || res.ExitCode == 3010;
+                return (ok, res.ExitCode, ok ? "MSI kurulumu tamamlandı." : $"MSI hata kodu {res.ExitCode}: {res.Output}");
+            }
+            else
+            {
+                var res = await RunProcessAsync(localPath, exeSilentArgs, ct);
+                return (res.Ok, res.ExitCode, res.Ok ? "EXE kurulumu tamamlandı." : $"EXE hata kodu {res.ExitCode}: {res.Output}");
+            }
+        }
+        finally
+        {
+            try { if (File.Exists(localPath)) File.Delete(localPath); } catch { }
+        }
+    }
+
+    private static async Task<(bool Ok, int ExitCode, string Output)> TryWingetInstallAsync(string packageId, CancellationToken ct)
+    {
+        try
+        {
+            var wingetPath = "winget.exe";
+            var winAppsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+            if (Directory.Exists(winAppsDir))
+            {
+                var found = Directory.GetDirectories(winAppsDir, "Microsoft.DesktopAppInstaller_*")
+                    .Select(d => Path.Combine(d, "winget.exe"))
+                    .FirstOrDefault(File.Exists);
+                if (!string.IsNullOrWhiteSpace(found))
+                    wingetPath = found;
+            }
+
+            return await RunProcessAsync(
+                wingetPath,
+                $"install --id {packageId} -e --silent --accept-package-agreements --accept-source-agreements --scope machine",
+                ct);
+        }
+        catch (Exception ex)
+        {
+            return (false, -1, ex.Message);
+        }
+    }
+
+    private static async Task<(bool Ok, int ExitCode, string Output)> DownloadAndInstallMacDmgAppAsync(
+        string url,
+        string dmgName,
+        string appBundleName,
+        CancellationToken ct)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "bttakip-pkg");
+        Directory.CreateDirectory(tempDir);
+        var dmgPath = Path.Combine(tempDir, dmgName);
+        var mountDir = Path.Combine(tempDir, "mnt-" + Guid.NewGuid().ToString("N")[..6]);
+
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("BTTakip-Agent/1.2");
+            await using (var fs = File.Create(dmgPath))
+            await using (var stream = await http.GetStreamAsync(url, ct))
+                await stream.CopyToAsync(fs, ct);
+
+            Directory.CreateDirectory(mountDir);
+            var attach = await RunProcessAsync("hdiutil", $"attach \"{dmgPath}\" -nobrowse -quiet -mountpoint \"{mountDir}\"", ct);
+            if (!attach.Ok) return (false, attach.ExitCode, "DMG bağlanamadı: " + attach.Output);
+
+            try
+            {
+                var srcApp = Path.Combine(mountDir, appBundleName);
+                var dstApp = Path.Combine("/Applications", appBundleName);
+                var copy = await RunProcessAsync("/bin/sh", $"-c \"rm -rf '{dstApp}' && cp -R '{srcApp}' '{dstApp}'\"", ct);
+                return copy.Ok
+                    ? (true, 0, $"{appBundleName} /Applications içine kuruldu.")
+                    : (false, copy.ExitCode, copy.Output);
+            }
+            finally
+            {
+                await RunProcessAsync("hdiutil", $"detach \"{mountDir}\" -quiet -force", ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            return (false, -1, ex.Message);
+        }
+        finally
+        {
+            try { if (File.Exists(dmgPath)) File.Delete(dmgPath); } catch { }
+            try { if (Directory.Exists(mountDir)) Directory.Delete(mountDir, true); } catch { }
         }
     }
 

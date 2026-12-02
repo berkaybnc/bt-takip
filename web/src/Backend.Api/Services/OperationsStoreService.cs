@@ -91,6 +91,7 @@ public sealed class PackageDeploymentRecord
     public string Mode { get; set; } = "Hızlı Dağıtım"; // Hızlı Dağıtım | Ringli Dağıtım
     public List<string> TargetDeviceIds { get; set; } = [];
     public string Status { get; set; } = "Kuyrukta";
+    public string LastOutput { get; set; } = string.Empty;
     public string CreatedBy { get; set; } = string.Empty;
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
@@ -298,10 +299,12 @@ public sealed class OperationsStoreService
         return rec;
     }
 
-    public bool UpdateDeploymentStatus(string id, string status)
+    public bool UpdateDeploymentStatus(string id, string status, string? output = null)
     {
         if (!_deployments.TryGetValue(id, out var existing)) return false;
         existing.Status = status;
+        if (!string.IsNullOrWhiteSpace(output))
+            existing.LastOutput = output.Length > 1000 ? output[..1000] : output;
         PersistentStoreHelper.Save(DeploymentsFile, _deployments.Values.ToList());
         return true;
     }
