@@ -57,12 +57,24 @@ public static class RustDeskManager
                     return FormatId(id);
             }
 
-            // 2. Fallback to CLI --get-id only if no RustDesk.toml exists yet
+            // 2. On macOS, RustDesk stores enc_id (encrypted) in user's Preferences; query --get-id as the logged-in console user
             var exe = FindExecutable();
             if (exe is not null)
             {
-                var id = RunCommand(exe, "--get-id", 6000).Trim();
-                if (id.Length >= 6 && id.All(char.IsDigit))
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                {
+                    var consoleUser = GetMacConsoleUser();
+                    if (!string.IsNullOrWhiteSpace(consoleUser) && !string.Equals(consoleUser, "root", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var userId = RunCommand("su", $"- \"{consoleUser}\" -c \"\\\"{exe}\\\" --get-id\"", 8000).Trim();
+                        var digits = ExtractDigits(userId);
+                        if (digits.Length >= 6)
+                            return FormatId(digits);
+                    }
+                }
+
+                var id = ExtractDigits(RunCommand(exe, "--get-id", 6000).Trim());
+                if (id.Length >= 6)
                     return FormatId(id);
             }
         }
@@ -101,7 +113,18 @@ public static class RustDeskManager
 
             if (!string.IsNullOrWhiteSpace(desiredPassword))
             {
-                RunCommand(exe, $"--password \"{desiredPassword.Trim()}\"", 10000);
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                {
+                    var consoleUser = GetMacConsoleUser();
+                    if (!string.IsNullOrWhiteSpace(consoleUser) && !string.Equals(consoleUser, "root", StringComparison.OrdinalIgnoreCase))
+                        RunCommand("su", $"- \"{consoleUser}\" -c \"\\\"{exe}\\\" --password \\\"{desiredPassword.Trim()}\\\"\"", 10000);
+                    else
+                        RunCommand(exe, $"--password \"{desiredPassword.Trim()}\"", 10000);
+                }
+                else
+                {
+                    RunCommand(exe, $"--password \"{desiredPassword.Trim()}\"", 10000);
+                }
             }
 
             // Ensure the RustDesk background service is installed and RUNNING so the peer is ONLINE!
@@ -343,6 +366,27 @@ public static class RustDeskManager
         }
         catch { }
         return null;
+    }
+
+    private static string? GetMacConsoleUser()
+    {
+        try
+        {
+            var u = RunCommand("stat", "-f%Su /dev/console", 3000).Trim();
+            if (!string.IsNullOrWhiteSpace(u) && u != "loginwindow") return u;
+        }
+        catch { }
+        return null;
+    }
+
+    private static string ExtractDigits(string raw)
+    {
+        foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Reverse())
+        {
+            var clean = new string(line.Where(char.IsDigit).ToArray());
+            if (clean.Length >= 6 && clean.Length <= 12) return clean;
+        }
+        return string.Empty;
     }
 
     private static string FormatId(string digits)
