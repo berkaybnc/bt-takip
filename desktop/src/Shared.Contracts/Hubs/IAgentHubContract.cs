@@ -19,6 +19,7 @@ public interface IAgentClient
     Task TriggerSelfUpdate();
     Task EnsureRustDeskInstalled(string? desiredPassword);
     Task WakeRustDesk();
+    Task PollSnmpTargets(List<SnmpPollTargetDto> targets);
 }
 
 public interface IAgentHubServer
@@ -40,4 +41,5 @@ public interface IAgentHubServer
     Task ReportSpeedTestResult(string deviceId, double downloadMbps, double uploadMbps, double pingMs);
     Task ReportRansomwareAlert(RansomwareAlertDto alert);
     Task ReportRustDeskStatus(string deviceId, bool installed, string remoteId, string? password, string details);
+    Task ReportSnmpPollResults(List<SnmpPollResultDto> results);
 }

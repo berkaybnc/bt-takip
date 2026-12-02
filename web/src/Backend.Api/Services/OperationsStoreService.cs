@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Shared.Contracts.Models;
 
 namespace Backend.Api.Services;
 
@@ -134,10 +135,48 @@ public sealed class PackageBundleRecord
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
+public sealed class MonitoredNetworkDeviceRecord
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+    public string ScopeKey { get; set; } = "global";
+    public string Name { get; set; } = string.Empty;
+    public string DeviceType { get; set; } = "QNAP"; // QNAP | NAS | Firewall | Switch | Yazıcı | Diğer
+    public string Vendor { get; set; } = string.Empty;
+    public string IpAddress { get; set; } = string.Empty;
+    public int Port { get; set; } = 161;
+    public string Community { get; set; } = "public";
+    public string SnmpVersion { get; set; } = "SNMPv2c";
+    public string ScannerDeviceId { get; set; } = string.Empty;
+    public string Location { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
+
+    // Live SNMP telemetry (populated by Scanner Agent)
+    public bool IsOnline { get; set; }
+    public bool SnmpResponding { get; set; }
+    public double PingMs { get; set; }
+    public string SysName { get; set; } = string.Empty;
+    public string SysDescr { get; set; } = string.Empty;
+    public string SysLocation { get; set; } = string.Empty;
+    public string UptimeFormatted { get; set; } = string.Empty;
+    public double? CpuPercent { get; set; }
+    public double? MemoryPercent { get; set; }
+    public double? TemperatureC { get; set; }
+    public string PortSummary { get; set; } = string.Empty;
+    public string StorageSummary { get; set; } = string.Empty;
+    public string DiskHealthSummary { get; set; } = string.Empty;
+    public string TonerSummary { get; set; } = string.Empty;
+    public long? PageCount { get; set; }
+    public long? ActiveSessions { get; set; }
+    public string StatusMessage { get; set; } = "Henüz taranmadı";
+    public DateTime? LastPolledAtUtc { get; set; }
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class OperationsStoreService
 {
     private const string CvssFile = "cvss-prefs.json";
     private const string SnmpFile = "snmp-creds.json";
+    private const string MonitoredNetFile = "monitored-network-devices.json";
     private const string BlockFile = "net-block.json";
     private const string PackagesFile = "sw-packages.json";
     private const string DeploymentsFile = "sw-deployments.json";
@@ -148,6 +187,7 @@ public sealed class OperationsStoreService
 
     private readonly ConcurrentDictionary<string, CvssPreferencesRecord> _cvss = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SnmpCredentialRecord> _snmp = new();
+    private readonly ConcurrentDictionary<string, MonitoredNetworkDeviceRecord> _monitoredNet = new();
     private readonly ConcurrentDictionary<string, NetworkBlockRuleRecord> _block = new();
     private readonly ConcurrentDictionary<string, SoftwarePackageRecord> _packages = new();
     private readonly ConcurrentDictionary<string, PackageDeploymentRecord> _deployments = new();
@@ -160,6 +200,7 @@ public sealed class OperationsStoreService
     {
         foreach (var x in PersistentStoreHelper.Load<List<CvssPreferencesRecord>>(CvssFile) ?? []) _cvss[x.ScopeKey] = x;
         foreach (var x in PersistentStoreHelper.Load<List<SnmpCredentialRecord>>(SnmpFile) ?? []) _snmp[x.Id] = x;
+        foreach (var x in PersistentStoreHelper.Load<List<MonitoredNetworkDeviceRecord>>(MonitoredNetFile) ?? []) _monitoredNet[x.Id] = x;
         foreach (var x in PersistentStoreHelper.Load<List<NetworkBlockRuleRecord>>(BlockFile) ?? []) _block[x.Id] = x;
         foreach (var x in PersistentStoreHelper.Load<List<SoftwarePackageRecord>>(PackagesFile) ?? []) _packages[x.Id] = x;
         foreach (var x in PersistentStoreHelper.Load<List<PackageDeploymentRecord>>(DeploymentsFile) ?? []) _deployments[x.Id] = x;
@@ -248,6 +289,64 @@ public sealed class OperationsStoreService
         if (!_snmp.TryRemove(id, out _)) return false;
         PersistentStoreHelper.Save(SnmpFile, _snmp.Values.ToList());
         return true;
+    }
+
+    // --- Monitored Network Devices (QNAP / NAS / Firewall / Switch / Printer via SNMP) ---
+    public IReadOnlyList<MonitoredNetworkDeviceRecord> GetMonitoredNetworkDevices(string? scope) =>
+        _monitoredNet.Values
+            .Where(x => string.IsNullOrWhiteSpace(scope) || x.ScopeKey == scope)
+            .OrderBy(x => x.DeviceType)
+            .ThenBy(x => x.Name)
+            .ToList();
+
+    public IReadOnlyList<MonitoredNetworkDeviceRecord> GetAllMonitoredNetworkDevices() =>
+        _monitoredNet.Values.ToList();
+
+    public MonitoredNetworkDeviceRecord AddMonitoredNetworkDevice(string? scope, MonitoredNetworkDeviceRecord rec)
+    {
+        rec.ScopeKey = Key(scope);
+        if (rec.Port <= 0) rec.Port = 161;
+        if (string.IsNullOrWhiteSpace(rec.Community)) rec.Community = "public";
+        _monitoredNet[rec.Id] = rec;
+        PersistentStoreHelper.Save(MonitoredNetFile, _monitoredNet.Values.ToList());
+        return rec;
+    }
+
+    public bool DeleteMonitoredNetworkDevice(string id)
+    {
+        if (!_monitoredNet.TryRemove(id, out _)) return false;
+        PersistentStoreHelper.Save(MonitoredNetFile, _monitoredNet.Values.ToList());
+        return true;
+    }
+
+    public void ApplySnmpPollResults(IEnumerable<SnmpPollResultDto> results)
+    {
+        var changed = false;
+        foreach (var r in results)
+        {
+            if (!_monitoredNet.TryGetValue(r.TargetId, out var dev)) continue;
+            dev.IsOnline = r.Reachable;
+            dev.SnmpResponding = r.SnmpResponding;
+            dev.PingMs = r.PingMs;
+            if (!string.IsNullOrWhiteSpace(r.SysName)) dev.SysName = r.SysName;
+            if (!string.IsNullOrWhiteSpace(r.SysDescr)) dev.SysDescr = r.SysDescr;
+            if (!string.IsNullOrWhiteSpace(r.SysLocation)) dev.SysLocation = r.SysLocation;
+            if (!string.IsNullOrWhiteSpace(r.UptimeFormatted)) dev.UptimeFormatted = r.UptimeFormatted;
+            if (r.CpuPercent.HasValue) dev.CpuPercent = r.CpuPercent;
+            if (r.MemoryPercent.HasValue) dev.MemoryPercent = r.MemoryPercent;
+            if (r.TemperatureC.HasValue) dev.TemperatureC = r.TemperatureC;
+            if (!string.IsNullOrWhiteSpace(r.PortSummary)) dev.PortSummary = r.PortSummary;
+            if (!string.IsNullOrWhiteSpace(r.StorageSummary)) dev.StorageSummary = r.StorageSummary;
+            if (!string.IsNullOrWhiteSpace(r.DiskHealthSummary)) dev.DiskHealthSummary = r.DiskHealthSummary;
+            if (!string.IsNullOrWhiteSpace(r.TonerSummary)) dev.TonerSummary = r.TonerSummary;
+            if (r.PageCount.HasValue) dev.PageCount = r.PageCount;
+            if (r.ActiveSessions.HasValue) dev.ActiveSessions = r.ActiveSessions;
+            dev.StatusMessage = r.StatusMessage;
+            dev.LastPolledAtUtc = r.PolledAtUtc;
+            changed = true;
+        }
+        if (changed)
+            PersistentStoreHelper.Save(MonitoredNetFile, _monitoredNet.Values.ToList());
     }
 
     // --- Network Blocking ---

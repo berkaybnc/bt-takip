@@ -27,6 +27,7 @@ builder.Services.AddSingleton<OrganizationModuleService>();
 builder.Services.AddSingleton<SystemModuleService>();
 builder.Services.AddSingleton<EmailAndSchedulerService>();
 builder.Services.AddHostedService<ScheduledReportBackgroundService>();
+builder.Services.AddHostedService<SnmpPollingBackgroundService>();
 
 builder.Services.AddSignalR(options =>
 {
@@ -690,6 +691,52 @@ app.MapDelete("/api/network/snmp-credentials/{id}", (string id, HttpContext ctx,
 {
     var (user, _) = ResolveScope(ctx, auth);
     return user is null ? Results.Unauthorized() : (ops.DeleteSnmpCred(id) ? Results.NoContent() : Results.NotFound());
+});
+
+app.MapGet("/api/network/monitored-devices", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    return user is null ? Results.Unauthorized() : Results.Ok(ops.GetMonitoredNetworkDevices(scope));
+});
+app.MapPost("/api/network/monitored-devices", async (
+    HttpContext ctx,
+    string? customerToken,
+    MonitoredNetworkDeviceRecord body,
+    AuthService auth,
+    OperationsStoreService ops,
+    DeviceStore store,
+    IHubContext<AgentHub, IAgentClient> hub) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    if (string.IsNullOrWhiteSpace(body.Name) || string.IsNullOrWhiteSpace(body.IpAddress))
+        return Results.BadRequest(new { error = "Cihaz adı ve IP adresi zorunludur." });
+
+    var saved = ops.AddMonitoredNetworkDevice(scope, body);
+    await SnmpPollingBackgroundService.DispatchPollAsync([saved], store, hub);
+    return Results.Ok(saved);
+});
+app.MapDelete("/api/network/monitored-devices/{id}", (string id, HttpContext ctx, AuthService auth, OperationsStoreService ops) =>
+{
+    var (user, _) = ResolveScope(ctx, auth);
+    return user is null ? Results.Unauthorized() : (ops.DeleteMonitoredNetworkDevice(id) ? Results.NoContent() : Results.NotFound());
+});
+app.MapPost("/api/network/monitored-devices/poll", async (
+    HttpContext ctx,
+    string? customerToken,
+    string? id,
+    AuthService auth,
+    OperationsStoreService ops,
+    DeviceStore store,
+    IHubContext<AgentHub, IAgentClient> hub) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    var targets = ops.GetMonitoredNetworkDevices(scope)
+        .Where(d => string.IsNullOrWhiteSpace(id) || string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
+        .ToList();
+    var dispatched = await SnmpPollingBackgroundService.DispatchPollAsync(targets, store, hub);
+    return Results.Ok(new { total = targets.Count, dispatched });
 });
 
 app.MapGet("/api/network/block-rules", (HttpContext ctx, string? customerToken, AuthService auth, OperationsStoreService ops) =>

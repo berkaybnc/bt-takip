@@ -230,6 +230,14 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(() => SetFooter($"Hız testi: ↓ {down} Mbps / ↑ {up} Mbps ({ping} ms)"));
         });
 
+        _hub.On<List<SnmpPollTargetDto>>("PollSnmpTargets", async targets =>
+        {
+            if (targets is null || targets.Count == 0) return;
+            var results = await SnmpPollerService.PollAllAsync(targets, _collector.DeviceId, CancellationToken.None);
+            if (_hub.State == HubConnectionState.Connected)
+                await _hub.InvokeAsync("ReportSnmpPollResults", results);
+        });
+
         _hub.On<RemoteSessionRequestDto>("StartRemoteSession", req =>
         {
             Dispatcher.UIThread.Post(async () => await HandleIncomingRemoteRequestAsync(req));

@@ -147,6 +147,17 @@ public sealed class Worker(
             }
         });
 
+        _connection.On<List<SnmpPollTargetDto>>("PollSnmpTargets", async targets =>
+        {
+            WriteAgentLog($"PollSnmpTargets received ({targets?.Count ?? 0} targets).");
+            if (targets is null || targets.Count == 0) return;
+            var results = await SnmpPollerService.PollAllAsync(targets, collector.DeviceId, stoppingToken);
+            if (_connection.State == HubConnectionState.Connected)
+            {
+                await _connection.InvokeAsync("ReportSnmpPollResults", results, stoppingToken);
+            }
+        });
+
         _connection.On("TriggerSelfUpdate", () =>
         {
             WriteAgentLog("TriggerSelfUpdate received from server. Checking for newer agent package...");

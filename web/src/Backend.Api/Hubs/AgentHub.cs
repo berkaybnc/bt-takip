@@ -236,6 +236,16 @@ public sealed class AgentHub(
         return Task.CompletedTask;
     }
 
+    public Task ReportSnmpPollResults(List<SnmpPollResultDto> results)
+    {
+        if (results is { Count: > 0 })
+        {
+            ops.ApplySnmpPollResults(results);
+            logger.LogInformation("SNMP poll results received for {Count} network devices.", results.Count);
+        }
+        return Task.CompletedTask;
+    }
+
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         store.MarkDisconnected(Context.ConnectionId);
