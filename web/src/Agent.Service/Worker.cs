@@ -209,6 +209,7 @@ public sealed class Worker(
                     _registered = true;
                     logger.LogInformation("Connected & registered with {ServerUrl}", serverUrl);
                     WriteAgentLog($"RegisterAgent OK: Hostname={inventory.Hostname}, Token={(string.IsNullOrWhiteSpace(inventory.CustomerToken) ? "(EMPTY)" : inventory.CustomerToken[..Math.Min(8, inventory.CustomerToken.Length)] + "...")}, Software={inventory.InstalledSoftware.Count}");
+                    MemoryTrimmer.TrimMemory();
                 }
 
                 if (_connection.State == HubConnectionState.Connected)
@@ -220,6 +221,12 @@ public sealed class Worker(
                     {
                         var adv = await Task.Run(() => monitoringCollector.CollectSnapshot(), stoppingToken);
                         await _connection.InvokeAsync("SendAdvancedMonitoring", adv, stoppingToken);
+                    }
+
+                    // Periodic working-set trim (~every 3 minutes) to keep idle RAM low
+                    if (tickCount > 0 && tickCount % 18 == 0)
+                    {
+                        MemoryTrimmer.TrimMemory();
                     }
 
                     // Automatic internet speed test shortly after boot (~20s) and every 30 minutes (180 ticks)

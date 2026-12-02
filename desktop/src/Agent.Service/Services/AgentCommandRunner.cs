@@ -339,13 +339,20 @@ public static class AgentCommandRunner
         string serverUrl,
         CancellationToken ct)
     {
-        // Primary: nearest Cloudflare Edge (measures true ISP speed ~500+ Mbps without consuming VPS bandwidth)
-        var cfResult = await MeasureAgainstCloudflareEdgeAsync(ct);
-        if (cfResult.DownloadMbps > 0)
-            return cfResult;
+        try
+        {
+            // Primary: nearest Cloudflare Edge (measures true ISP speed ~500+ Mbps without consuming VPS bandwidth)
+            var cfResult = await MeasureAgainstCloudflareEdgeAsync(ct);
+            if (cfResult.DownloadMbps > 0)
+                return cfResult;
 
-        // Fallback: self-hosted BT Takip server endpoints
-        return await MeasureAgainstSelfServerAsync(serverUrl, ct);
+            // Fallback: self-hosted BT Takip server endpoints
+            return await MeasureAgainstSelfServerAsync(serverUrl, ct);
+        }
+        finally
+        {
+            MemoryTrimmer.TrimMemory();
+        }
     }
 
     private static async Task<(double DownloadMbps, double UploadMbps, double PingMs)> MeasureAgainstCloudflareEdgeAsync(CancellationToken ct)
