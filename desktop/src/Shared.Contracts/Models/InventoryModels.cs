@@ -107,6 +107,10 @@ public sealed record DeviceSummaryDto
     public string Tag { get; init; } = string.Empty;
     public string Department { get; init; } = string.Empty;
     public string Notes { get; init; } = string.Empty;
+    public string PreviousUser { get; init; } = string.Empty;
+    public string UserEmail { get; init; } = string.Empty;
+    public string AccountType { get; init; } = string.Empty;
+    public string PhysicalLocation { get; init; } = string.Empty;
     public bool RustDeskInstalled { get; init; }
     public string? RustDeskPassword { get; init; }
     public string? RustDeskStatusMessage { get; init; }
@@ -133,6 +137,10 @@ public sealed record DeviceMetaUpdateDto
     public string Tag { get; init; } = string.Empty;
     public string Department { get; init; } = string.Empty;
     public string Notes { get; init; } = string.Empty;
+    public string PreviousUser { get; init; } = string.Empty;
+    public string UserEmail { get; init; } = string.Empty;
+    public string AccountType { get; init; } = string.Empty;
+    public string PhysicalLocation { get; init; } = string.Empty;
 }
 
 public sealed record DeviceTelemetryPointDto

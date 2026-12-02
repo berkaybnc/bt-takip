@@ -190,46 +190,56 @@ export function AssetsModuleView({
     });
 
     const exportInventoryCsv = () => {
+      const trackedApps: { col: string; keywords: string[] }[] = [
+        { col: "Office", keywords: ["microsoft 365", "microsoft office", "office ", "libreoffice", "wps office", "excel", "word"] },
+        { col: "Creo", keywords: ["creo", "ptc creo", "pro/engineer"] },
+        { col: "GStarCAD", keywords: ["gstarcad", "gstar cad"] },
+        { col: "SolidWorks", keywords: ["solidworks", "solid works"] },
+        { col: "AutoCAD", keywords: ["autocad", "autodesk autocad"] },
+        { col: "NavisWorks", keywords: ["navisworks"] },
+        { col: "Netsis", keywords: ["netsis"] },
+        { col: "Logo Epheus", keywords: ["logo epheus", "epheus", "logo tiger", "logo go", "logo j-platform", "logo "] },
+        { col: "Fluid Drive", keywords: ["fluid drive", "fluiddrive", "fluidsim"] },
+        { col: "Festo Design", keywords: ["festo design", "festo"] },
+        { col: "By Base", keywords: ["by base", "bybase", "bysoft"] },
+        { col: "Bending Center Designer Beta", keywords: ["bending center", "bendingcenter"] }
+      ];
+
       const headers = [
-        "Varlık Etiketi",
-        "Cihaz / Host Adı",
-        "Organizasyon",
-        "Bağlantı Durumu",
-        "Zimmetli / Aktif Kullanıcı",
+        "PC İsmi",
+        "Kullanıcı",
+        "Eski Kullanıcı",
+        "Lokasyon",
         "Departman",
-        "Tür",
-        "Kaynak",
-        "İşletim Sistemi",
-        "OS Sürümü",
-        "Mimari",
-        "OS Ürün Anahtarı (Lisans)",
-        "Üretici",
-        "Model",
-        "Donanım Seri Numarası",
-        "BIOS Sürümü",
-        "İşlemci (CPU)",
-        "Çekirdek",
-        "Bellek (RAM)",
-        "Ekran Kartı (GPU)",
-        "Diskler (Boş / Toplam)",
-        "IPv4 Adresi",
+        "Mail",
+        "Hesap Türü",
+        "PC Tipi",
+        "PC Özellikleri",
         "MAC Adresi",
-        "Ağ Geçidi (Gateway)",
-        "DNS Sunucuları",
-        "Domain / Çalışma Grubu",
-        "Sanallaştırma",
+        "İşletim Sistemi",
+        "Office",
         "Antivirüs",
-        "Güvenlik Duvarı",
+        "Notlar",
+        "Creo",
+        "GStarCAD",
+        "SolidWorks",
+        "AutoCAD",
+        "NavisWorks",
+        "Netsis",
+        "Logo Epheus",
+        "Fluid Drive",
+        "Festo Design",
+        "By Base",
+        "Bending Center Designer Beta",
+        "Diğer Programlar",
+        "OS Ürün Anahtarı (Lisans)",
+        "Donanım Seri Numarası",
+        "Üretici / Model",
+        "IPv4 Adresi",
+        "Organizasyon",
         "Desk / RustDesk ID",
-        "Ajan UUID",
-        "Ajan Sürümü",
-        "CPU %",
-        "RAM %",
-        "Disk %",
-        "Yüklü Yazılım Sayısı",
-        "Konum / Genel IP",
-        "Son Görülme",
-        "Notlar"
+        "Bağlantı Durumu",
+        "Son Görülme"
       ];
 
       const rows = filtered.map((r) => {
@@ -238,53 +248,81 @@ export function AssetsModuleView({
         const primaryNic =
           inv?.networkInterfaces?.find((n) => n.status === "Up" && n.ipAddress && !n.ipAddress.startsWith("169.254.")) ??
           inv?.networkInterfaces?.[0];
-        const disksText = inv?.disks?.length
-          ? inv.disks.map((dk) => `${dk.name} (${dk.freeGb.toFixed(0)}/${dk.totalGb.toFixed(0)} GB)`).join(" | ")
-          : r.storage;
-        const locText = d?.location
-          ? [d.location.city, d.location.country, d.location.publicIp].filter(Boolean).join(" / ")
-          : "-";
+        const totalDiskGb = Math.round(
+          (inv?.disks ?? []).reduce((sum, dk) => sum + (Number.isFinite(dk.totalGb) ? dk.totalGb : 0), 0)
+        );
+        const pcSpecs = inv
+          ? [
+              inv.cpuModel || `${inv.cpuCores} Çekirdek`,
+              inv.totalRamMb > 0 ? `${(inv.totalRamMb / 1024).toFixed(0)} GB RAM` : "",
+              totalDiskGb > 0 ? `${totalDiskGb} GB Disk` : "",
+              inv.gpuModel && inv.gpuModel !== "Bilinmiyor" ? inv.gpuModel : ""
+            ]
+              .filter(Boolean)
+              .join(" / ")
+          : [r.cpu, r.ram, r.storage].filter((x) => x && x !== "-").join(" / ") || "-";
+
+        const ipLoc = d?.location ? [d.location.city, d.location.country].filter(Boolean).join(", ") : "";
+        const locationText = d?.physicalLocation?.trim() || ipLoc || "-";
+        const osText = inv?.osVersion ? `${inv.osName || d?.osName || "-"} (${inv.osVersion})` : inv?.osName || d?.osName || "-";
+
+        const swList = inv?.installedSoftware ?? [];
+        const matchedNames = new Set<string>();
+        const appValues: Record<string, string> = {};
+
+        for (const app of trackedApps) {
+          const hit = swList.find((s) => app.keywords.some((kw) => s.name.toLowerCase().includes(kw)));
+          if (hit) {
+            matchedNames.add(hit.name);
+            appValues[app.col] = hit.version && hit.version !== "-" && hit.version !== "Installed"
+              ? `Var (${hit.version})`
+              : "Var";
+          } else {
+            appValues[app.col] = "Yok";
+          }
+        }
+
+        const otherApps = swList
+          .filter((s) => !matchedNames.has(s.name))
+          .map((s) => (s.version && s.version !== "-" && s.version !== "Installed" ? `${s.name} (${s.version})` : s.name))
+          .slice(0, 60)
+          .join(", ");
 
         return [
-          r.assetTag,
           r.name,
-          d?.companyName || "-",
-          d ? (d.isOnline ? "Çevrimiçi" : "Çevrimdışı") : r.status,
           d?.activeUser || r.assignedUser,
+          d?.previousUser || "-",
+          locationText,
           r.department,
-          r.type,
-          r.source,
-          inv?.osName || d?.osName || "-",
-          inv?.osVersion || "-",
-          inv?.architecture || "-",
-          inv?.osProductKey || "-",
-          inv?.manufacturer || (r.isManual ? r.assignedUser : "-"),
-          inv?.model || "-",
-          inv?.serialNumber || r.serial,
-          inv?.biosVersion || "-",
-          inv?.cpuModel || r.cpu,
-          inv?.cpuCores ?? "-",
-          inv && inv.totalRamMb > 0 ? `${(inv.totalRamMb / 1024).toFixed(1)} GB (${inv.totalRamMb} MB)` : r.ram,
-          inv?.gpuModel || "-",
-          disksText,
-          primaryNic?.ipAddress || "-",
+          d?.userEmail || "-",
+          d?.accountType || "-",
+          inv?.virtualizationType && inv.virtualizationType !== "Fiziksel" ? inv.virtualizationType : r.type,
+          pcSpecs,
           primaryNic?.macAddress || "-",
-          primaryNic?.gatewayIp || "-",
-          primaryNic?.dnsServers || "-",
-          inv?.domainName || "-",
-          inv?.virtualizationType || "-",
+          osText,
+          appValues["Office"],
           d?.antivirusStatus || "-",
-          d?.firewallStatus || "-",
+          d?.notes || "-",
+          appValues["Creo"],
+          appValues["GStarCAD"],
+          appValues["SolidWorks"],
+          appValues["AutoCAD"],
+          appValues["NavisWorks"],
+          appValues["Netsis"],
+          appValues["Logo Epheus"],
+          appValues["Fluid Drive"],
+          appValues["Festo Design"],
+          appValues["By Base"],
+          appValues["Bending Center Designer Beta"],
+          otherApps || "-",
+          inv?.osProductKey || "-",
+          inv?.serialNumber || r.serial,
+          [inv?.manufacturer, inv?.model].filter(Boolean).join(" ") || "-",
+          primaryNic?.ipAddress || "-",
+          d?.companyName || "-",
           d?.remoteId || "-",
-          d?.deviceId || "-",
-          inv?.agentVersion || d?.agentVersion || "-",
-          d ? `${d.cpuUsagePercent.toFixed(1)}%` : "-",
-          d ? `${d.ramUsagePercent.toFixed(1)}%` : "-",
-          d ? `${d.diskUsagePercent.toFixed(1)}%` : "-",
-          inv?.installedSoftware?.length ?? "-",
-          locText,
-          d?.lastSeenUtc ? new Date(d.lastSeenUtc).toLocaleString("tr-TR") : "-",
-          d?.notes || "-"
+          d ? (d.isOnline ? "Çevrimiçi" : "Çevrimdışı") : r.status,
+          d?.lastSeenUtc ? new Date(d.lastSeenUtc).toLocaleString("tr-TR") : "-"
         ];
       });
 

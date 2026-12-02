@@ -14,6 +14,10 @@ public sealed class DeviceRecord
     public string Tag { get; set; } = string.Empty;
     public string Department { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    public string PreviousUser { get; set; } = string.Empty;
+    public string UserEmail { get; set; } = string.Empty;
+    public string AccountType { get; set; } = string.Empty;
+    public string PhysicalLocation { get; set; } = string.Empty;
     public bool RustDeskInstalled { get; set; }
     public string? RustDeskPassword { get; set; }
     public string? RustDeskStatusMessage { get; set; }
@@ -33,6 +37,10 @@ internal sealed class PersistedDeviceRecord
     public string Tag { get; set; } = string.Empty;
     public string Department { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    public string PreviousUser { get; set; } = string.Empty;
+    public string UserEmail { get; set; } = string.Empty;
+    public string AccountType { get; set; } = string.Empty;
+    public string PhysicalLocation { get; set; } = string.Empty;
     public bool RustDeskInstalled { get; set; }
     public string? RustDeskPassword { get; set; }
     public string? RustDeskStatusMessage { get; set; }
@@ -76,6 +84,10 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                     Tag = p.Tag,
                     Department = p.Department,
                     Notes = p.Notes,
+                    PreviousUser = p.PreviousUser,
+                    UserEmail = p.UserEmail,
+                    AccountType = p.AccountType,
+                    PhysicalLocation = p.PhysicalLocation,
                     RustDeskInstalled = p.RustDeskInstalled || (p.LatestInventory?.RustDeskInstalled ?? false),
                     RustDeskPassword = p.RustDeskPassword,
                     RustDeskStatusMessage = p.RustDeskStatusMessage,
@@ -139,6 +151,10 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                 Tag = d.Tag,
                 Department = d.Department,
                 Notes = d.Notes,
+                PreviousUser = d.PreviousUser,
+                UserEmail = d.UserEmail,
+                AccountType = d.AccountType,
+                PhysicalLocation = d.PhysicalLocation,
                 RustDeskInstalled = d.RustDeskInstalled,
                 RustDeskPassword = d.RustDeskPassword,
                 RustDeskStatusMessage = d.RustDeskStatusMessage,
@@ -419,9 +435,13 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
     public DeviceSummaryDto? UpdateDeviceMeta(string deviceId, DeviceMetaUpdateDto meta)
     {
         if (!_devices.TryGetValue(deviceId, out var rec)) return null;
-        rec.Tag = meta.Tag.Trim();
-        rec.Department = meta.Department.Trim();
-        rec.Notes = meta.Notes.Trim();
+        rec.Tag = (meta.Tag ?? string.Empty).Trim();
+        rec.Department = (meta.Department ?? string.Empty).Trim();
+        rec.Notes = (meta.Notes ?? string.Empty).Trim();
+        rec.PreviousUser = (meta.PreviousUser ?? string.Empty).Trim();
+        rec.UserEmail = (meta.UserEmail ?? string.Empty).Trim();
+        rec.AccountType = (meta.AccountType ?? string.Empty).Trim();
+        rec.PhysicalLocation = (meta.PhysicalLocation ?? string.Empty).Trim();
         PersistDevices(force: true);
         return GetDevice(deviceId);
     }
@@ -528,6 +548,10 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                     Tag = d.Tag,
                     Department = d.Department,
                     Notes = d.Notes,
+                    PreviousUser = d.PreviousUser,
+                    UserEmail = d.UserEmail,
+                    AccountType = d.AccountType,
+                    PhysicalLocation = d.PhysicalLocation,
                     RustDeskInstalled = d.RustDeskInstalled || (d.LatestInventory?.RustDeskInstalled ?? false),
                     RustDeskPassword = d.RustDeskPassword,
                     RustDeskStatusMessage = d.RustDeskStatusMessage,

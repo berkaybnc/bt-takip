@@ -164,16 +164,27 @@ export function AgentDetailView({
   const [swQuery, setSwQuery] = useState("");
   const [procQuery, setProcQuery] = useState("");
 
-  // Editable device metadata (Tag, Department, Notes)
+  // Editable device metadata (Tag, Department, Notes, Zimmet/Kurumsal alanlar)
   const [tag, setTag] = useState(device.tag ?? "");
   const [department, setDepartment] = useState(device.department ?? "");
   const [notes, setNotes] = useState(device.notes ?? "");
+  const [previousUser, setPreviousUser] = useState(device.previousUser ?? "");
+  const [userEmail, setUserEmail] = useState(device.userEmail ?? "");
+  const [accountType, setAccountType] = useState(device.accountType ?? "");
+  const [physicalLocation, setPhysicalLocation] = useState(device.physicalLocation ?? "");
   const [metaSaved, setMetaSaved] = useState("");
   const [assignedToken, setAssignedToken] = useState(device.customerToken ?? "");
   const [companySaved, setCompanySaved] = useState("");
 
   useEffect(() => {
     setAssignedToken(device.customerToken ?? "");
+    setTag(device.tag ?? "");
+    setDepartment(device.department ?? "");
+    setNotes(device.notes ?? "");
+    setPreviousUser(device.previousUser ?? "");
+    setUserEmail(device.userEmail ?? "");
+    setAccountType(device.accountType ?? "");
+    setPhysicalLocation(device.physicalLocation ?? "");
   }, [device.deviceId, device.customerToken]);
 
   const saveCompany = async () => {
@@ -232,7 +243,7 @@ export function AgentDetailView({
     const res = await authFetch(`${apiBase}/api/devices/${device.deviceId}/meta`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tag, department, notes })
+      body: JSON.stringify({ tag, department, notes, previousUser, userEmail, accountType, physicalLocation })
     });
     if (res.ok) {
       setMetaSaved("Kaydedildi");
@@ -450,7 +461,7 @@ export function AgentDetailView({
 
             <div className="card" style={{ padding: 18 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                <h3 style={{ margin: 0, fontSize: 15 }}>Etiket, Departman &amp; Notlar</h3>
+                <h3 style={{ margin: 0, fontSize: 15 }}>Zimmet, Departman, Mail &amp; Notlar</h3>
                 {metaSaved && <span style={{ fontSize: 12, color: "#4ade80" }}>✓ {metaSaved}</span>}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
@@ -461,6 +472,22 @@ export function AgentDetailView({
                 <div>
                   <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Departman</div>
                   <input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="Örn. AR-GE / Satış" className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Eski Kullanıcı</div>
+                  <input value={previousUser} onChange={(e) => setPreviousUser(e.target.value)} placeholder="Örn. Mehmet Yılmaz" className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Lokasyon (Fiziksel / Şube)</div>
+                  <input value={physicalLocation} onChange={(e) => setPhysicalLocation(e.target.value)} placeholder="Örn. Merkez 2. Kat / Fabrika" className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Mail</div>
+                  <input value={userEmail} onChange={(e) => setUserEmail(e.target.value)} placeholder="Örn. kullanici@firma.com" className="input-dark" style={{ width: "100%" }} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Hesap Türü</div>
+                  <input value={accountType} onChange={(e) => setAccountType(e.target.value)} placeholder="Örn. Microsoft 365 / Exchange / Yerel" className="input-dark" style={{ width: "100%" }} />
                 </div>
               </div>
               <div style={{ fontSize: 11, color: "#71717a", marginBottom: 4 }}>Notlar</div>

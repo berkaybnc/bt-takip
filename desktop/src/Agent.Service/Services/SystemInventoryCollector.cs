@@ -351,14 +351,45 @@ public sealed class SystemInventoryCollector
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                if (Directory.Exists(programFiles))
+                // Full Windows Registry Uninstall scan (64-bit, 32-bit WOW6432Node, and per-user) to detect Office, CAD, ERP & all apps
+                const string psApps =
+                    "$paths = @(" +
+                    "'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'," +
+                    "'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'," +
+                    "'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*');" +
+                    "Get-ItemProperty $paths -ErrorAction SilentlyContinue | " +
+                    "Where-Object { $_.DisplayName -and $_.DisplayName.Trim().Length -gt 0 } | " +
+                    "Sort-Object DisplayName -Unique | Select-Object -First 300 | " +
+                    "ForEach-Object { Write-Output ($_.DisplayName.Trim() + '|' + ([string]$_.DisplayVersion).Trim() + '|' + ([string]$_.Publisher).Trim()) }";
+
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var regOut = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psApps}\"");
+                foreach (var line in regOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
-                    foreach (var dir in Directory.GetDirectories(programFiles).OrderBy(x => x).Take(60))
+                    var parts = line.Split('|');
+                    var name = parts[0].Trim();
+                    if (string.IsNullOrWhiteSpace(name) || !seen.Add(name)) continue;
+                    software.Add(new InstalledSoftwareDto
                     {
+                        Name = name,
+                        Version = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1].Trim() : "-",
+                        Publisher = parts.Length > 2 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2].Trim() : "-"
+                    });
+                }
+
+                // Supplement with Program Files directories if not already captured
+                foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
+                {
+                    if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+                    foreach (var dir in Directory.GetDirectories(root).OrderBy(x => x))
+                    {
+                        var folderName = Path.GetFileName(dir);
+                        if (string.IsNullOrWhiteSpace(folderName) || seen.Any(s => s.Contains(folderName, StringComparison.OrdinalIgnoreCase))) continue;
+                        if (software.Count >= 350) break;
+                        seen.Add(folderName);
                         software.Add(new InstalledSoftwareDto
                         {
-                            Name = Path.GetFileName(dir),
+                            Name = folderName,
                             Version = "Installed",
                             Publisher = "Program Files"
                         });
