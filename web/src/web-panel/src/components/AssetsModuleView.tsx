@@ -506,19 +506,47 @@ export function AssetsModuleView({
         const msPwdForDev = officeLic?.accountPassword || d?.microsoftPassword || "";
         addMsAccount(msAcctForDev, msPwdForDev);
 
-        // If device has Microsoft account / Office info on itself but no manual license row yet, include in Lisanslar sheet too
-        if (!officeLic && (d?.microsoftAccount || (inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-"))) {
+        const devDate = d?.lastSeenUtc ? new Date(d.lastSeenUtc).toLocaleDateString("tr-TR") : new Date().toLocaleDateString("tr-TR");
+        const devOwner = userDisplay !== "-" ? userDisplay : r.name;
+
+        // 1) Auto-include device's Windows OS Product Key in Lisanslar sheet (if real key & not already in manual licenses)
+        const osKey = (inv?.osProductKey || "").trim();
+        const isRealOsKey =
+          osKey.length >= 10 &&
+          !osKey.toLowerCase().includes("tespit edilemedi") &&
+          !osKey.toLowerCase().includes("anahtarı yok");
+        const osKeyAlreadyManual = isRealOsKey && licenses.some((l) => (l.licenseKey || "").trim().toLowerCase() === osKey.toLowerCase());
+        if (isRealOsKey && !osKeyAlreadyManual) {
           extraDeviceLicRows.push([
-            new Date().toLocaleDateString("tr-TR"),
+            devDate,
             d?.companyName || "-",
             locationText,
-            "Cihaz Kaydı",
+            inv?.osLicenseStatus && inv.osLicenseStatus !== "-" ? `Windows (${inv.osLicenseStatus})` : "Windows OS",
             r.name,
-            userDisplay !== "-" ? userDisplay : r.name,
+            devOwner,
+            compactOs(inv?.osName || d?.osName, inv?.osLicenseStatus),
+            d?.microsoftAccount || d?.userEmail || "-",
+            d?.microsoftPassword || "-",
+            osKey,
+            d?.notes || "-",
+            "-"
+          ]);
+        }
+
+        // 2) Auto-include device's Office / Microsoft account info in Lisanslar sheet if no manual Office license row exists
+        if (!officeLic && (d?.microsoftAccount || (inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-"))) {
+          const officeKeyMatch = (inv?.officeLicenseInfo || "").match(/Key:\s*([A-Z0-9.-]+)/i);
+          extraDeviceLicRows.push([
+            devDate,
+            d?.companyName || "-",
+            locationText,
+            "Office (Cihaz)",
+            r.name,
+            devOwner,
             inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-" ? inv.officeLicenseInfo : "Microsoft Office",
             d?.microsoftAccount || "-",
             d?.microsoftPassword || "-",
-            "-",
+            officeKeyMatch ? officeKeyMatch[1] : "-",
             d?.notes || "-",
             "-"
           ]);
