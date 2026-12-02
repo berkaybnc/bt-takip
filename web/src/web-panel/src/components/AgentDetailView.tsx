@@ -427,6 +427,7 @@ export function AgentDetailView({
                 })()}
               />
               <DetailRow label="OS Ürün Anahtarı" value={inv?.osProductKey || "-"} mono />
+              <DetailRow label="Office Lisansı" value={inv?.officeLicenseInfo || "-"} mono />
               <DetailRow label="Üretici / Model" value={`${inv?.manufacturer || "-"} / ${inv?.model || "-"}`} />
               <DetailRow label="Donanım Seri Numarası" value={inv?.serialNumber || "-"} mono />
               <DetailRow label="Desk Remote ID" value={device.remoteId} mono />
@@ -619,6 +620,7 @@ export function AgentDetailView({
                 <DetailRow label="Toplam Bellek (RAM)" value={inv ? `${(inv.totalRamMb / 1024).toFixed(1)} GB (${inv.totalRamMb.toLocaleString("tr-TR")} MB)` : "-"} />
                 <DetailRow label="Mimari" value={inv?.architecture || "-"} />
                 <DetailRow label="OS Ürün Anahtarı" value={inv?.osProductKey || "-"} mono />
+              <DetailRow label="Office Lisansı" value={inv?.officeLicenseInfo || "-"} mono />
               </div>
             </div>
           </AccordionCard>

@@ -82,6 +82,7 @@ export function AssetsModuleView({
   const [lType, setLType] = useState("Yıllık Abonelik");
   const [lSeats, setLSeats] = useState(10);
   const [lExpiry, setLExpiry] = useState("");
+  const [lDeviceIds, setLDeviceIds] = useState<string[]>([]);
 
   // Warranty state
   const [warStatusFilter, setWarStatusFilter] = useState("all");
@@ -233,6 +234,8 @@ export function AssetsModuleView({
         "Bending Center Designer Beta",
         "Diğer Programlar",
         "OS Ürün Anahtarı (Lisans)",
+        "Office Lisans Durumu (Ajan)",
+        "Atanan Yazılım Lisans Anahtarları",
         "Donanım Seri Numarası",
         "Üretici / Model",
         "IPv4 Adresi",
@@ -267,20 +270,42 @@ export function AssetsModuleView({
         const osText = inv?.osVersion ? `${inv.osName || d?.osName || "-"} (${inv.osVersion})` : inv?.osName || d?.osName || "-";
 
         const swList = inv?.installedSoftware ?? [];
+        const deviceAssignedLics = d
+          ? licenses.filter((l) => (l.assignedDeviceIds ?? []).includes(d.deviceId))
+          : [];
         const matchedNames = new Set<string>();
         const appValues: Record<string, string> = {};
 
         for (const app of trackedApps) {
           const hit = swList.find((s) => app.keywords.some((kw) => s.name.toLowerCase().includes(kw)));
-          if (hit) {
+          const assignedLic = deviceAssignedLics.find((l) =>
+            app.keywords.some((kw) => l.softwareName.toLowerCase().includes(kw)) ||
+            l.softwareName.toLowerCase().includes(app.col.toLowerCase())
+          );
+
+          let baseVal = "Yok";
+          if (app.col === "Office" && inv?.officeLicenseInfo && inv.officeLicenseInfo !== "-") {
+            baseVal = inv.officeLicenseInfo;
+            if (hit) matchedNames.add(hit.name);
+          } else if (hit) {
             matchedNames.add(hit.name);
-            appValues[app.col] = hit.version && hit.version !== "-" && hit.version !== "Installed"
+            baseVal = hit.version && hit.version !== "-" && hit.version !== "Installed"
               ? `Var (${hit.version})`
               : "Var";
+          }
+
+          if (assignedLic && assignedLic.licenseKey && assignedLic.licenseKey !== "-") {
+            appValues[app.col] = baseVal === "Yok"
+              ? `Lisanslı | Key: ${assignedLic.licenseKey}`
+              : `${baseVal} | Key: ${assignedLic.licenseKey}`;
           } else {
-            appValues[app.col] = "Yok";
+            appValues[app.col] = baseVal;
           }
         }
+
+        const assignedKeysSummary = deviceAssignedLics
+          .map((l) => `${l.softwareName}: ${l.licenseKey}`)
+          .join(" ; ");
 
         const otherApps = swList
           .filter((s) => !matchedNames.has(s.name))
@@ -316,6 +341,8 @@ export function AssetsModuleView({
           appValues["Bending Center Designer Beta"],
           otherApps || "-",
           inv?.osProductKey || "-",
+          inv?.officeLicenseInfo || "-",
+          assignedKeysSummary || "-",
           inv?.serialNumber || r.serial,
           [inv?.manufacturer, inv?.model].filter(Boolean).join(" ") || "-",
           primaryNic?.ipAddress || "-",
@@ -726,20 +753,38 @@ export function AssetsModuleView({
               <thead>
                 <tr style={{ textAlign: "left", borderBottom: "1px solid #2a2a2e", color: "#71717a" }}>
                   <th style={{ padding: 9 }}>Yazılım</th>
-                  <th style={{ padding: 9 }}>Sağlayıcı</th>
-                  <th style={{ padding: 9 }}>Tür</th>
-                  <th style={{ padding: 9 }}>Kullanıcı Limiti</th>
+                  <th style={{ padding: 9 }}>Lisans Anahtarı</th>
+                  <th style={{ padding: 9 }}>Atanan Cihaz (Firma)</th>
+                  <th style={{ padding: 9 }}>Sağlayıcı / Tür</th>
+                  <th style={{ padding: 9 }}>Koltuk</th>
                   <th style={{ padding: 9 }}>Bitiş Tarihi</th>
                   <th style={{ padding: 9, textAlign: "right" }}>İşlem</th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((l) => (
+                {filtered.map((l) => {
+                  const assignedDevs = (l.assignedDeviceIds ?? [])
+                    .map((id) => devices.find((d) => d.deviceId === id))
+                    .filter(Boolean) as DeviceSummary[];
+                  return (
                   <tr key={l.id} style={{ borderBottom: "1px solid #242429" }}>
                     <td style={{ padding: 9, fontWeight: 600 }}>{l.softwareName}</td>
-                    <td style={{ padding: 9, color: "#a1a1aa" }}>{l.tier || "-"}</td>
-                    <td style={{ padding: 9 }}>{l.billingCycle || "-"}</td>
-                    <td style={{ padding: 9, fontFamily: "monospace" }}>{l.totalSeats} koltuk</td>
+                    <td style={{ padding: 9, fontFamily: "monospace", fontSize: 12, color: "#93c5fd" }}>{l.licenseKey || "-"}</td>
+                    <td style={{ padding: 9, fontSize: 12 }}>
+                      {assignedDevs.length === 0 ? (
+                        <span style={{ color: "#71717a" }}>Atanmadı</span>
+                      ) : (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                          {assignedDevs.map((d) => (
+                            <span key={d.deviceId} style={{ background: "#141417", border: "1px solid #27272a", padding: "2px 7px", borderRadius: 5, color: "#e4e4e7" }}>
+                              🏢 {d.companyName || "Firma"} · <strong>{d.hostname}</strong>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ padding: 9, color: "#a1a1aa" }}>{l.tier || "-"} · {l.billingCycle || "-"}</td>
+                    <td style={{ padding: 9, fontFamily: "monospace" }}>{assignedDevs.length}/{l.totalSeats}</td>
                     <td style={{ padding: 9 }}>{new Date(l.expiryDate).toLocaleDateString("tr-TR")}</td>
                     <td style={{ padding: 9, textAlign: "right" }}>
                       <button
@@ -754,7 +799,8 @@ export function AssetsModuleView({
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -775,6 +821,38 @@ export function AssetsModuleView({
                 <label style={{ fontSize: 11.5, color: "#a1a1aa", display: "block", marginBottom: 4 }}>Bitiş Tarihi *</label>
                 <input type="date" value={lExpiry} onChange={(e) => setLExpiry(e.target.value)} className="input-dark" style={{ width: "100%" }} />
               </div>
+              <div>
+                <label style={{ fontSize: 11.5, color: "#a1a1aa", display: "block", marginBottom: 4 }}>
+                  Hangi İşletme / Cihaza Atanacak? ({lDeviceIds.length} seçili — Envanter Excel&apos;ine otomatik işlenir)
+                </label>
+                <div style={{ maxHeight: 150, overflowY: "auto", background: "#141417", border: "1px solid #27272a", borderRadius: 7, padding: 8, display: "grid", gap: 5 }}>
+                  {devices.length === 0 ? (
+                    <span style={{ fontSize: 12, color: "#71717a" }}>Kayıtlı cihaz bulunamadı.</span>
+                  ) : (
+                    devices.map((d) => {
+                      const checked = lDeviceIds.includes(d.deviceId);
+                      return (
+                        <label key={d.deviceId} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "#e4e4e7", cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setLDeviceIds((prev) =>
+                                checked ? prev.filter((x) => x !== d.deviceId) : [...prev, d.deviceId]
+                              )
+                            }
+                          />
+                          <span>
+                            <span style={{ color: "#93c5fd" }}>[{d.companyName || "Firma"}]</span>{" "}
+                            <strong>{d.hostname}</strong>{" "}
+                            <span style={{ color: "#71717a", fontSize: 11 }}>({d.activeUser})</span>
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
                 <button onClick={() => setShowAddLicModal(false)} className="btn-dark">İptal</button>
                 <button
@@ -789,11 +867,13 @@ export function AssetsModuleView({
                         tier: lVendor.trim() || "Standard",
                         billingCycle: lType || "Yıllık",
                         totalSeats: lSeats,
+                        assignedDeviceIds: lDeviceIds,
                         expiryDate: new Date(lExpiry).toISOString()
                       })
                     });
                     setLName("");
                     setLKey("");
+                    setLDeviceIds([]);
                     setShowAddLicModal(false);
                     onReload();
                   }}

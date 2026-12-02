@@ -181,6 +181,7 @@ public sealed class SystemInventoryCollector
             OsName = osName,
             OsVersion = osVersion,
             OsProductKey = GetOsProductKey(),
+            OfficeLicenseInfo = GetOfficeLicenseInfo(),
             Architecture = RuntimeInformation.OSArchitecture.ToString(),
             CpuModel = GetCpuModel(),
             CpuCores = Environment.ProcessorCount,
@@ -452,6 +453,29 @@ public sealed class SystemInventoryCollector
             return "Ürün anahtarı yok (Linux)";
 
         return "-";
+    }
+
+    private static string GetOfficeLicenseInfo()
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "-";
+        try
+        {
+            // Microsoft Office standard ApplicationID in Windows SoftwareLicensingProduct
+            const string psOffice =
+                "$prods = Get-CimInstance -ClassName SoftwareLicensingProduct -Filter \"ApplicationID='0ff1ce15-a989-479d-af46-f275c6370663' AND PartialProductKey IS NOT NULL\" -ErrorAction SilentlyContinue;" +
+                "if (-not $prods) { exit 0 };" +
+                "$best = $prods | Sort-Object @{Expression={$_.LicenseStatus -eq 1};Descending=$true} | Select-Object -First 1;" +
+                "$st = switch ([int]$best.LicenseStatus) { 1 {'Lisansli'} 2 {'Deneme (OOB Grace)'} 3 {'Deneme (OOT Grace)'} 4 {'Gecersiz/Grace'} 5 {'Bildirim (Lisanssiz)'} 6 {'Uzatilmis Deneme'} default {'Lisanssiz'} };" +
+                "$nm = ($best.Name -replace '^Office\\s+\\d+,\\s*', '').Trim();" +
+                "Write-Output ($nm + ' | ' + $st + ' | Key: ...-' + $best.PartialProductKey)";
+
+            var raw = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psOffice}\"").Trim();
+            return string.IsNullOrWhiteSpace(raw) ? "-" : raw;
+        }
+        catch
+        {
+            return "-";
+        }
     }
 
     private static (string OsName, string OsVersion) GetOsNameAndVersion()

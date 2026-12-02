@@ -47,6 +47,7 @@ public sealed record HardwareInventoryDto
     public string OsName { get; init; } = string.Empty;
     public string OsVersion { get; init; } = string.Empty;
     public string OsProductKey { get; init; } = string.Empty;
+    public string OfficeLicenseInfo { get; init; } = string.Empty;
     public string Architecture { get; init; } = string.Empty;
     public string CpuModel { get; init; } = string.Empty;
     public int CpuCores { get; init; }

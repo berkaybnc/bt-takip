@@ -44,6 +44,7 @@ export interface HardwareInventory {
   osName: string;
   osVersion: string;
   osProductKey?: string;
+  officeLicenseInfo?: string;
   architecture: string;
   cpuModel: string;
   cpuCores: number;
@@ -246,6 +247,7 @@ export interface SoftwareLicense {
   tier: string;
   billingCycle: string;
   totalSeats: number;
+  assignedDeviceIds?: string[];
   expiryDate: string;
   daysRemaining: number;
 }

@@ -190,6 +190,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
             OsName = KeepBest(incoming.OsName, existing.OsName),
             OsVersion = KeepBest(incoming.OsVersion, existing.OsVersion),
             OsProductKey = KeepBest(incoming.OsProductKey, existing.OsProductKey),
+            OfficeLicenseInfo = KeepBest(incoming.OfficeLicenseInfo, existing.OfficeLicenseInfo),
             Architecture = KeepBest(incoming.Architecture, existing.Architecture),
             CpuModel = KeepBest(incoming.CpuModel, existing.CpuModel),
             CpuCores = incoming.CpuCores > 0 ? incoming.CpuCores : existing.CpuCores,
