@@ -229,12 +229,6 @@ public sealed class Worker(
                         }, stoppingToken);
                     }
 
-                    // Keep RustDesk alive in background if installed (10s after boot and every 2 minutes)
-                    if (tickCount == 1 || (tickCount > 0 && tickCount % 12 == 0))
-                    {
-                        _ = RustDeskManager.WakeInBackgroundAsync(stoppingToken);
-                    }
-
                     // Auto-update check 30s after boot (tick 3) and every 15 minutes (90 ticks)
                     if (tickCount == 3 || (tickCount > 0 && tickCount % 90 == 0))
                     {
