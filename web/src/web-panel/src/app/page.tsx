@@ -483,6 +483,14 @@ export default function ControlPanelPage() {
                 const r = await authFetch(`${API_BASE}/api/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
                 if (r.ok) await loadAll();
               }}
+              onUpdateAllAgents={async () => {
+                const qs = isSuperAdmin && companyFilter ? `?customerToken=${encodeURIComponent(companyFilter)}` : "";
+                const r = await authFetch(`${API_BASE}/api/devices/update-all-agents${qs}`, { method: "POST" });
+                if (r.ok) {
+                  const data = await r.json();
+                  alert(`${data.triggered ?? 0} çevrimiçi ajana otomatik güncelleme komutu gönderildi. Ajanlar yeni sürümü indirip kendilerini yeniden başlatacaktır.`);
+                }
+              }}
               onOpenInstaller={() => setShowDownloadModal(true)}
             />
           )}

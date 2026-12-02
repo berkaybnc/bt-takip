@@ -1763,6 +1763,36 @@ app.MapPost("/api/devices/{deviceId}/speedtest", async (string deviceId, HttpCon
     return Results.Ok(new { started = true });
 });
 
+app.MapPost("/api/devices/{deviceId}/update-agent", async (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store, IHubContext<AgentHub, IAgentClient> hub) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    var connId = store.GetOnlineConnectionId(deviceId);
+    if (string.IsNullOrWhiteSpace(connId))
+        return Results.BadRequest(new { error = "Cihaz çevrimdışı." });
+    await hub.Clients.Client(connId).TriggerSelfUpdate();
+    return Results.Ok(new { triggered = true });
+});
+
+app.MapPost("/api/devices/update-all-agents", async (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store, IHubContext<AgentHub, IAgentClient> hub) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth, customerToken);
+    if (user is null) return Results.Unauthorized();
+    var onlineDevices = store.GetDeviceSummaries(scope).Where(d => d.IsOnline).ToList();
+    var count = 0;
+    foreach (var dev in onlineDevices)
+    {
+        var connId = store.GetOnlineConnectionId(dev.DeviceId);
+        if (!string.IsNullOrWhiteSpace(connId))
+        {
+            await hub.Clients.Client(connId).TriggerSelfUpdate();
+            count++;
+        }
+    }
+    return Results.Ok(new { triggered = count });
+});
+
 app.MapPost("/api/devices/{deviceId}/speedtest/record", (string deviceId, SpeedTestRecord req, HttpContext ctx, AuthService auth, DeviceStore store, SystemModuleService sysMod) =>
 {
     var (user, scope) = ResolveScope(ctx, auth);

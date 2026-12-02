@@ -69,6 +69,7 @@ export function AgentsListView({
   onRemoteConnect,
   onRefreshInventory,
   onDeleteDevice,
+  onUpdateAllAgents,
   onOpenInstaller
 }: {
   devices: DeviceSummary[];
@@ -77,6 +78,7 @@ export function AgentsListView({
   onRemoteConnect: (remoteId: string, hostname: string) => void;
   onRefreshInventory: (deviceId: string) => void;
   onDeleteDevice?: (deviceId: string, hostname: string) => void;
+  onUpdateAllAgents?: () => void;
   onOpenInstaller?: () => void;
 }) {
   const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline" | "critical">("all");
@@ -122,8 +124,25 @@ export function AgentsListView({
           <h1 style={{ margin: "2px 0", fontSize: 22, fontWeight: 700, color: "#fafafa" }}>Ajanlar</h1>
           <div style={{ fontSize: 12, color: "#a1a1aa" }}>Tüm ajanları yönetin ve izleyin</div>
         </div>
-        {onOpenInstaller && (
-          <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8 }}>
+          {onUpdateAllAgents && (
+            <button
+              onClick={onUpdateAllAgents}
+              style={{
+                background: "rgba(22, 163, 74, 0.18)",
+                border: "1px solid rgba(34, 197, 94, 0.45)",
+                color: "#86efac",
+                padding: "7px 12px",
+                borderRadius: 7,
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer"
+              }}
+            >
+              🔄 Tüm Ajanları Güncelle
+            </button>
+          )}
+          {onOpenInstaller && (
             <button
               onClick={onOpenInstaller}
               style={{
@@ -137,10 +156,10 @@ export function AgentsListView({
                 cursor: "pointer"
               }}
             >
-              ⬇ Agent Installer <span style={{ opacity: 0.75, fontFamily: "monospace" }}>v1.1.0</span>
+              ⬇ Ajan İndir
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* 5 Clickable Stat Cards */}

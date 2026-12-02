@@ -147,6 +147,12 @@ public sealed class Worker(
             }
         });
 
+        _connection.On("TriggerSelfUpdate", () =>
+        {
+            WriteAgentLog("TriggerSelfUpdate received from server. Checking for newer agent package...");
+            _ = AgentAutoUpdater.CheckAndApplyUpdateAsync(serverUrl, logger, stoppingToken);
+        });
+
         _ransomwareWatcher.Start(collector.DeviceId, Environment.MachineName, async alert =>
         {
             if (_connection?.State == HubConnectionState.Connected)
@@ -204,8 +210,8 @@ public sealed class Worker(
                         }, stoppingToken);
                     }
 
-                    // Auto-update check on tick 12 (~2 min after boot) and every 6 hours (2160 ticks)
-                    if (tickCount == 12 || (tickCount > 0 && tickCount % 2160 == 0))
+                    // Auto-update check 30s after boot (tick 3) and every 15 minutes (90 ticks)
+                    if (tickCount == 3 || (tickCount > 0 && tickCount % 90 == 0))
                     {
                         _ = AgentAutoUpdater.CheckAndApplyUpdateAsync(serverUrl, logger, stoppingToken);
                     }

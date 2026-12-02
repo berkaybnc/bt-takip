@@ -16,6 +16,7 @@ public interface IAgentClient
     Task DeploySoftwarePackage(SoftwareDeploymentCommandDto command);
     Task RunSpeedTest();
     Task RunWindowsUpdateOperation(string operationId, string operationType);
+    Task TriggerSelfUpdate();
 }
 
 public interface IAgentHubServer

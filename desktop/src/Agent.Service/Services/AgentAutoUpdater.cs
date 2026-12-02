@@ -152,10 +152,9 @@ sc start BTTakipAgent >nul 2>&1
                 var script = $"""
 #!/bin/sh
 sleep 3
+rm -f "{extractDir}/KURULUM-MAC.command" "{extractDir}/KALDIR-MAC.command"
 cp -rf "{extractDir}/." "{installDir}/"
-chmod +x "{installDir}/Agent.Service"
-xattr -dr com.apple.quarantine "{installDir}" 2>/dev/null || true
-codesign --force --sign - "{installDir}/Agent.Service" 2>/dev/null || true
+[ -f "{installDir}/Agent.Service" ] && chmod +x "{installDir}/Agent.Service" || true
 launchctl kickstart -k system/com.medicom.bttakip.agent || true
 """;
                 await File.WriteAllTextAsync(scriptPath, script, ct);
