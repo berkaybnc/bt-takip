@@ -481,12 +481,64 @@ public sealed class SystemInventoryCollector
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
                 var consoleUser = RunShellCommand("/usr/bin/stat", "-f%Su /dev/console").Trim();
+                var realName = Environment.UserName;
+                var macEmail = string.Empty;
+                var macAccType = string.Empty;
+                var macMsAcct = string.Empty;
+
                 if (!string.IsNullOrWhiteSpace(consoleUser) && !consoleUser.Equals("root", StringComparison.OrdinalIgnoreCase))
                 {
-                    var realName = RunShellCommand("/usr/bin/id", $"-F {consoleUser}").Trim();
-                    return (string.IsNullOrWhiteSpace(realName) ? consoleUser : realName, string.Empty, string.Empty, string.Empty);
+                    var macFullName = RunShellCommand("/usr/bin/id", $"-F {consoleUser}").Trim();
+                    realName = string.IsNullOrWhiteSpace(macFullName) ? consoleUser : macFullName;
+
+                    // Query Microsoft Outlook for Mac SQLite database (read-only)
+                    var profilesRoot = $"/Users/{consoleUser}/Library/Group Containers/UBF8T346G9.Office/Outlook/Outlook 15 Profiles";
+                    if (Directory.Exists(profilesRoot))
+                    {
+                        foreach (var profDir in Directory.GetDirectories(profilesRoot))
+                        {
+                            var dbPath = Path.Combine(profDir, "Data", "Outlook.sqlite");
+                            if (!File.Exists(dbPath)) continue;
+
+                            var mailOut = RunShellCommand("/usr/bin/sqlite3",
+                                $"-readonly \"{dbPath}\" \"SELECT Account_EmailAddress, Account_ServerType FROM AccountsMail WHERE Account_EmailAddress LIKE '%@%' LIMIT 1;\"").Trim();
+                            if (!string.IsNullOrWhiteSpace(mailOut) && mailOut.Contains('|'))
+                            {
+                                var mp = mailOut.Split('|');
+                                macEmail = mp[0].Trim();
+                                if (mp.Length > 1 && uint.TryParse(mp[1].Trim(), out var fourCc))
+                                {
+                                    var tag = new string(new[]
+                                    {
+                                        (char)((fourCc >> 24) & 0xFF),
+                                        (char)((fourCc >> 16) & 0xFF),
+                                        (char)((fourCc >> 8) & 0xFF),
+                                        (char)(fourCc & 0xFF)
+                                    }).Trim();
+                                    if (tag.Contains("IMAP", StringComparison.OrdinalIgnoreCase)) macAccType = "IMAP";
+                                    else if (tag.Contains("POP", StringComparison.OrdinalIgnoreCase)) macAccType = "POP3";
+                                    else if (!string.IsNullOrWhiteSpace(tag)) macAccType = tag;
+                                }
+                            }
+
+                            var exOut = RunShellCommand("/usr/bin/sqlite3",
+                                $"-readonly \"{dbPath}\" \"SELECT Account_EmailAddress FROM AccountsExchange WHERE Account_EmailAddress LIKE '%@%' LIMIT 1;\"").Trim();
+                            if (!string.IsNullOrWhiteSpace(exOut))
+                            {
+                                if (string.IsNullOrWhiteSpace(macEmail))
+                                {
+                                    macEmail = exOut;
+                                    macAccType = "Exchange / M365";
+                                }
+                                if (string.IsNullOrWhiteSpace(macMsAcct))
+                                    macMsAcct = exOut;
+                            }
+
+                            if (!string.IsNullOrWhiteSpace(macEmail)) break;
+                        }
+                    }
                 }
-                return (Environment.UserName, string.Empty, string.Empty, string.Empty);
+                return (realName, macEmail, macAccType, macMsAcct);
             }
 
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
