@@ -377,7 +377,8 @@ export function AssetsModuleView({
         "Festo Design",
         "By Base",
         "Bending Center Desginer Beta",
-        "Diğer Programlar"
+        "Diğer Programlar",
+        "BIOS Sürümü"
       ];
 
       const agentRows = filtered.filter((r) => !r.isManual);
@@ -493,7 +494,8 @@ export function AssetsModuleView({
           appValues["Festo Design"],
           appValues["By Base"],
           appValues["Bending Center Desginer Beta"],
-          otherApps || "-"
+          otherApps || "-",
+          inv?.biosVersion || "-"
         ]);
 
         const officeLic =
