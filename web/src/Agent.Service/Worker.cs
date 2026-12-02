@@ -242,7 +242,7 @@ public sealed class Worker(
                     await _connection.InvokeAsync("RegisterAgent", inventory, stoppingToken);
                     _registered = true;
                     logger.LogInformation("Connected & registered with {ServerUrl}", serverUrl);
-                    WriteAgentLog($"RegisterAgent OK: Hostname={inventory.Hostname}, Token={(string.IsNullOrWhiteSpace(inventory.CustomerToken) ? "(EMPTY)" : inventory.CustomerToken[..Math.Min(8, inventory.CustomerToken.Length)] + "...")}, Software={inventory.InstalledSoftware.Count}");
+                    WriteAgentLog($"RegisterAgent OK: Hostname={inventory.Hostname}, Token={(string.IsNullOrWhiteSpace(inventory.CustomerToken) ? "(EMPTY)" : inventory.CustomerToken[..Math.Min(8, inventory.CustomerToken.Length)] + "...")}, Software={inventory.InstalledSoftware.Count}, Mail={inventory.DetectedUserEmail}, AccType={inventory.DetectedAccountType}");
                     MemoryTrimmer.TrimMemory();
                 }
 

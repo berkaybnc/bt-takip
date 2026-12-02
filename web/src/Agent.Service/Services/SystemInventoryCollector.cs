@@ -486,57 +486,75 @@ public sealed class SystemInventoryCollector
                 var macAccType = string.Empty;
                 var macMsAcct = string.Empty;
 
+                var candidateUsers = new List<string>();
                 if (!string.IsNullOrWhiteSpace(consoleUser) && !consoleUser.Equals("root", StringComparison.OrdinalIgnoreCase))
                 {
                     var macFullName = RunShellCommand("/usr/bin/id", $"-F {consoleUser}").Trim();
                     realName = string.IsNullOrWhiteSpace(macFullName) ? consoleUser : macFullName;
-
-                    // Query Microsoft Outlook for Mac SQLite database (read-only)
-                    var profilesRoot = $"/Users/{consoleUser}/Library/Group Containers/UBF8T346G9.Office/Outlook/Outlook 15 Profiles";
-                    if (Directory.Exists(profilesRoot))
+                    candidateUsers.Add(consoleUser);
+                }
+                if (Directory.Exists("/Users"))
+                {
+                    foreach (var uDir in Directory.GetDirectories("/Users"))
                     {
-                        foreach (var profDir in Directory.GetDirectories(profilesRoot))
-                        {
-                            var dbPath = Path.Combine(profDir, "Data", "Outlook.sqlite");
-                            if (!File.Exists(dbPath)) continue;
-
-                            var mailOut = RunShellCommand("/usr/bin/sqlite3",
-                                $"-readonly \"{dbPath}\" \"SELECT Account_EmailAddress, Account_ServerType FROM AccountsMail WHERE Account_EmailAddress LIKE '%@%' LIMIT 1;\"").Trim();
-                            if (!string.IsNullOrWhiteSpace(mailOut) && mailOut.Contains('|'))
-                            {
-                                var mp = mailOut.Split('|');
-                                macEmail = mp[0].Trim();
-                                if (mp.Length > 1 && uint.TryParse(mp[1].Trim(), out var fourCc))
-                                {
-                                    var tag = new string(new[]
-                                    {
-                                        (char)((fourCc >> 24) & 0xFF),
-                                        (char)((fourCc >> 16) & 0xFF),
-                                        (char)((fourCc >> 8) & 0xFF),
-                                        (char)(fourCc & 0xFF)
-                                    }).Trim();
-                                    if (tag.Contains("IMAP", StringComparison.OrdinalIgnoreCase)) macAccType = "IMAP";
-                                    else if (tag.Contains("POP", StringComparison.OrdinalIgnoreCase)) macAccType = "POP3";
-                                    else if (!string.IsNullOrWhiteSpace(tag)) macAccType = tag;
-                                }
-                            }
-
-                            var exOut = RunShellCommand("/usr/bin/sqlite3",
-                                $"-readonly \"{dbPath}\" \"SELECT Account_EmailAddress FROM AccountsExchange WHERE Account_EmailAddress LIKE '%@%' LIMIT 1;\"").Trim();
-                            if (!string.IsNullOrWhiteSpace(exOut))
-                            {
-                                if (string.IsNullOrWhiteSpace(macEmail))
-                                {
-                                    macEmail = exOut;
-                                    macAccType = "Exchange / M365";
-                                }
-                                if (string.IsNullOrWhiteSpace(macMsAcct))
-                                    macMsAcct = exOut;
-                            }
-
-                            if (!string.IsNullOrWhiteSpace(macEmail)) break;
-                        }
+                        var uName = Path.GetFileName(uDir);
+                        if (!string.IsNullOrWhiteSpace(uName) && !uName.Equals("Shared", StringComparison.OrdinalIgnoreCase) && !uName.StartsWith(".") && !candidateUsers.Contains(uName))
+                            candidateUsers.Add(uName);
                     }
+                }
+
+                foreach (var uName in candidateUsers)
+                {
+                    var profilesRoot = $"/Users/{uName}/Library/Group Containers/UBF8T346G9.Office/Outlook/Outlook 15 Profiles";
+                    if (!Directory.Exists(profilesRoot)) continue;
+
+                    foreach (var profDir in Directory.GetDirectories(profilesRoot))
+                    {
+                        var dbPath = Path.Combine(profDir, "Data", "Outlook.sqlite");
+                        if (!File.Exists(dbPath)) continue;
+
+                        // Use immutable=1 URI + ArgumentList so WAL locks while Outlook is open NEVER block reads
+                        var dbUri = $"file://{Uri.EscapeDataString(dbPath).Replace("%2F", "/")}?mode=ro&immutable=1";
+                        var mailOut = RunProcessArgs("/usr/bin/sqlite3",
+                            dbUri,
+                            "SELECT Account_EmailAddress, Account_ServerType FROM AccountsMail WHERE Account_EmailAddress LIKE '%@%' LIMIT 1;").Trim();
+
+                        if (!string.IsNullOrWhiteSpace(mailOut) && mailOut.Contains('|'))
+                        {
+                            var mp = mailOut.Split('|');
+                            macEmail = mp[0].Trim();
+                            if (mp.Length > 1 && uint.TryParse(mp[1].Trim(), out var fourCc))
+                            {
+                                var tag = new string(new[]
+                                {
+                                    (char)((fourCc >> 24) & 0xFF),
+                                    (char)((fourCc >> 16) & 0xFF),
+                                    (char)((fourCc >> 8) & 0xFF),
+                                    (char)(fourCc & 0xFF)
+                                }).Trim();
+                                if (tag.Contains("IMAP", StringComparison.OrdinalIgnoreCase)) macAccType = "IMAP";
+                                else if (tag.Contains("POP", StringComparison.OrdinalIgnoreCase)) macAccType = "POP3";
+                                else if (!string.IsNullOrWhiteSpace(tag)) macAccType = tag;
+                            }
+                        }
+
+                        var exOut = RunProcessArgs("/usr/bin/sqlite3",
+                            dbUri,
+                            "SELECT Account_EmailAddress FROM AccountsExchange WHERE Account_EmailAddress LIKE '%@%' LIMIT 1;").Trim();
+                        if (!string.IsNullOrWhiteSpace(exOut))
+                        {
+                            if (string.IsNullOrWhiteSpace(macEmail))
+                            {
+                                macEmail = exOut;
+                                macAccType = "Exchange / M365";
+                            }
+                            if (string.IsNullOrWhiteSpace(macMsAcct))
+                                macMsAcct = exOut;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(macEmail)) break;
+                    }
+                    if (!string.IsNullOrWhiteSpace(macEmail)) break;
                 }
                 return (realName, macEmail, macAccType, macMsAcct);
             }
@@ -1069,6 +1087,31 @@ public sealed class SystemInventoryCollector
             if (raw.Contains("OFF", StringComparison.OrdinalIgnoreCase)) return "Kapalı";
         }
         return "Bilinmiyor";
+    }
+
+    private static string RunProcessArgs(string fileName, params string[] args)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = fileName,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var process = new Process { StartInfo = psi };
+            process.Start();
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(8000);
+            return output;
+        }
+        catch
+        {
+            return string.Empty;
+        }
     }
 
     private static string RunShellCommand(string fileName, string arguments)
