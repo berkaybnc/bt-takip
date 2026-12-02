@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { authFetch } from "../lib/authFetch";
-import { downloadExcelTable } from "../lib/excelExport";
+import { downloadExcelTable, downloadMultiSheetExcel } from "../lib/excelExport";
 import {
   CredentialSummary,
   DeviceSummary,
@@ -190,7 +190,7 @@ export function AssetsModuleView({
       return true;
     });
 
-    const exportInventoryCsv = () => {
+    const exportInventoryCsv = async () => {
       const trackedApps: { col: string; keywords: string[] }[] = [
         { col: "Office", keywords: ["microsoft 365", "microsoft office", "office ", "libreoffice", "wps office", "excel", "word"] },
         { col: "Creo", keywords: ["creo", "ptc creo", "pro/engineer"] },
@@ -206,7 +206,41 @@ export function AssetsModuleView({
         { col: "Bending Center Designer Beta", keywords: ["bending center", "bendingcenter"] }
       ];
 
-      const headers = [
+      // Fetch live SNMP network devices (QNAP / NAS / Firewall / Switch / Printer) for Sheet 2
+      let netDevices: Array<{
+        name: string;
+        deviceType: string;
+        vendor?: string;
+        ipAddress: string;
+        port: number;
+        isOnline: boolean;
+        snmpResponding: boolean;
+        pingMs?: number;
+        uptimeFormatted?: string;
+        cpuPercent?: number | null;
+        memoryPercent?: number | null;
+        temperatureC?: number | null;
+        portSummary?: string;
+        storageSummary?: string;
+        diskHealthSummary?: string;
+        tonerSummary?: string;
+        pageCount?: number | null;
+        activeSessions?: number | null;
+        location?: string;
+        sysLocation?: string;
+        scannerDeviceId?: string;
+        sysDescr?: string;
+        notes?: string;
+        statusMessage?: string;
+        lastPolledAtUtc?: string | null;
+      }> = [];
+      try {
+        const nr = await authFetch(`${apiBase}/api/network/monitored-devices`);
+        if (nr.ok) netDevices = await nr.json();
+      } catch { }
+
+      // ===== SHEET 1: PC ve Sunucular (Agent Devices + Windows/Office/3rd-Party License Status) =====
+      const pcHeaders = [
         "PC İsmi",
         "Kullanıcı",
         "Eski Kullanıcı",
@@ -218,6 +252,8 @@ export function AssetsModuleView({
         "PC Özellikleri",
         "MAC Adresi",
         "İşletim Sistemi",
+        "Windows Lisans Durumu",
+        "OS Ürün Anahtarı (Lisans)",
         "Office",
         "Antivirüs",
         "Notlar",
@@ -233,7 +269,6 @@ export function AssetsModuleView({
         "By Base",
         "Bending Center Designer Beta",
         "Diğer Programlar",
-        "OS Ürün Anahtarı (Lisans)",
         "Office Lisans Durumu (Ajan)",
         "Atanan Yazılım Lisans Anahtarları",
         "Donanım Seri Numarası",
@@ -245,7 +280,8 @@ export function AssetsModuleView({
         "Son Görülme"
       ];
 
-      const rows = filtered.map((r) => {
+      const agentRows = filtered.filter((r) => !r.isManual);
+      const pcRows = agentRows.map((r) => {
         const d = r.deviceObj;
         const inv = d?.latestInventory;
         const primaryNic =
@@ -297,7 +333,9 @@ export function AssetsModuleView({
           if (assignedLic && assignedLic.licenseKey && assignedLic.licenseKey !== "-") {
             appValues[app.col] = baseVal === "Yok"
               ? `Lisanslı | Key: ${assignedLic.licenseKey}`
-              : `${baseVal} | Key: ${assignedLic.licenseKey}`;
+              : `${baseVal} | Lisanslı (Key: ${assignedLic.licenseKey})`;
+          } else if (baseVal !== "Yok" && app.col !== "Office") {
+            appValues[app.col] = `${baseVal} | Lisans Kaydı Yok`;
           } else {
             appValues[app.col] = baseVal;
           }
@@ -325,6 +363,8 @@ export function AssetsModuleView({
           pcSpecs,
           primaryNic?.macAddress || "-",
           osText,
+          inv?.osLicenseStatus || "-",
+          inv?.osProductKey || "-",
           appValues["Office"],
           d?.antivirusStatus || "-",
           d?.notes || "-",
@@ -340,7 +380,6 @@ export function AssetsModuleView({
           appValues["By Base"],
           appValues["Bending Center Designer Beta"],
           otherApps || "-",
-          inv?.osProductKey || "-",
           inv?.officeLicenseInfo || "-",
           assignedKeysSummary || "-",
           inv?.serialNumber || r.serial,
@@ -353,7 +392,127 @@ export function AssetsModuleView({
         ];
       });
 
-      downloadExcelTable("envanter-tam-liste.xlsx", "Envanter", headers, rows);
+      // ===== SHEET 2: Ağ Cihazları (QNAP / NAS / Firewall / Switch / Yazıcı) =====
+      const netHeaders = [
+        "Cihaz Adı",
+        "Tür",
+        "Marka / Model",
+        "IP : Port",
+        "Durum",
+        "SNMP Durumu",
+        "Ping (ms)",
+        "Uptime",
+        "CPU (%)",
+        "RAM (%)",
+        "Sıcaklık (°C)",
+        "Port Özeti",
+        "Depolama / Volume",
+        "Disk / RAID Sağlığı",
+        "Toner Seviyeleri",
+        "Toplam Sayfa",
+        "Aktif Oturum",
+        "Lokasyon",
+        "Tarayıcı Ajan",
+        "Sistem Açıklaması",
+        "Notlar",
+        "Son Tarama"
+      ];
+      const netRows = netDevices.map((m) => {
+        const scanner = devices.find((d) => d.deviceId === m.scannerDeviceId);
+        return [
+          m.name,
+          m.deviceType,
+          m.vendor || "-",
+          `${m.ipAddress}:${m.port || 161}`,
+          m.isOnline ? "Çevrimiçi" : "Çevrimdışı",
+          m.snmpResponding ? "SNMP Aktif" : m.statusMessage || "Yanıt Yok",
+          m.pingMs && m.pingMs > 0 ? m.pingMs.toFixed(0) : "-",
+          m.uptimeFormatted || "-",
+          m.cpuPercent != null ? `${m.cpuPercent}%` : "-",
+          m.memoryPercent != null ? `${m.memoryPercent}%` : "-",
+          m.temperatureC != null ? `${m.temperatureC}°C` : "-",
+          m.portSummary || "-",
+          m.storageSummary || "-",
+          m.diskHealthSummary || "-",
+          m.tonerSummary || "-",
+          m.pageCount != null ? m.pageCount : "-",
+          m.activeSessions != null ? m.activeSessions : "-",
+          m.location || m.sysLocation || "-",
+          scanner ? scanner.hostname : "Otomatik",
+          m.sysDescr || "-",
+          m.notes || "-",
+          m.lastPolledAtUtc ? new Date(m.lastPolledAtUtc).toLocaleString("tr-TR") : "-"
+        ];
+      });
+
+      // ===== SHEET 3: Firmaya Verilen Harici Donanımlar =====
+      const hwHeaders = [
+        "Demirbaş Kodu",
+        "Donanım Adı",
+        "Cihaz Türü",
+        "Marka / Üretici",
+        "Model",
+        "Seri Numarası",
+        "Departman",
+        "Garanti Bitiş",
+        "Garanti Sağlayıcı",
+        "Durum"
+      ];
+      const hwRows = assets.map((a) => {
+        const war = warranties.find(
+          (w) =>
+            (a.serialNumber && w.serialNumber && w.serialNumber.toLowerCase() === a.serialNumber.toLowerCase()) ||
+            w.assetName.toLowerCase() === a.name.toLowerCase()
+        );
+        return [
+          a.assetTag || a.id,
+          a.name,
+          a.deviceType || "Donanım",
+          a.manufacturer || "-",
+          a.model || "-",
+          a.serialNumber || "-",
+          a.department || "-",
+          war?.expiryDate || "-",
+          war?.vendor || "-",
+          a.isDeleted ? "Silindi" : "Aktif"
+        ];
+      });
+
+      // ===== SHEET 4: Yazılım Lisans Havuzu & Key Dağılımı =====
+      const licHeaders = [
+        "Yazılım Adı",
+        "Lisans Anahtarı (Key)",
+        "Paket / Tier",
+        "Ödeme Döngüsü",
+        "Atanan / Toplam Koltuk",
+        "Atanan Cihazlar (Firma & PC)",
+        "Bitiş Tarihi",
+        "Kalan Gün"
+      ];
+      const licRows = licenses.map((l) => {
+        const assignedList = (l.assignedDeviceIds ?? []).map((id) => {
+          const dev = devices.find((d) => d.deviceId === id);
+          return dev ? `${dev.companyName ? `[${dev.companyName}] ` : ""}${dev.hostname}` : id;
+        });
+        return [
+          l.softwareName,
+          l.licenseKey || "-",
+          l.tier || "-",
+          l.billingCycle || "-",
+          `${assignedList.length} / ${l.totalSeats}`,
+          assignedList.length > 0 ? assignedList.join(", ") : "Atanmadı",
+          l.expiryDate || "-",
+          l.daysRemaining ?? "-"
+        ];
+      });
+
+      downloadMultiSheetExcel("firma-tam-envanteri.xlsx", [
+        { name: "PC ve Sunucular", headers: pcHeaders, rows: pcRows },
+        { name: "Ag Cihazlari", headers: netHeaders, rows: netRows },
+        { name: "Harici Donanimlar", headers: hwHeaders, rows: hwRows },
+        { name: "Yazilim Lisanslari", headers: licHeaders, rows: licRows }
+      ]);
+      flash("4 sekmeli Tam Firma Envanteri (.xlsx) indirildi");
     };
 
     const submitAsset = async (e: React.FormEvent) => {

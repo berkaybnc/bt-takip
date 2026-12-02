@@ -181,6 +181,7 @@ public sealed class SystemInventoryCollector
             OsName = osName,
             OsVersion = osVersion,
             OsProductKey = GetOsProductKey(),
+            OsLicenseStatus = GetOsLicenseStatus(),
             OfficeLicenseInfo = GetOfficeLicenseInfo(),
             Architecture = RuntimeInformation.OSArchitecture.ToString(),
             CpuModel = GetCpuModel(),
@@ -453,6 +454,30 @@ public sealed class SystemInventoryCollector
             return "Ürün anahtarı yok (Linux)";
 
         return "-";
+    }
+
+    private static string GetOsLicenseStatus()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return "Lisanslı (macOS)";
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return "Açık Kaynak (Linux)";
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "-";
+        try
+        {
+            // Microsoft Windows standard ApplicationID in SoftwareLicensingProduct
+            const string psWin =
+                "$prods = Get-CimInstance -ClassName SoftwareLicensingProduct -Filter \"ApplicationID='55c92734-d682-4d71-98e3-d6ec3f16059f' AND PartialProductKey IS NOT NULL\" -ErrorAction SilentlyContinue;" +
+                "if (-not $prods) { Write-Output 'Lisanssiz'; exit 0 };" +
+                "$best = $prods | Sort-Object @{Expression={$_.LicenseStatus -eq 1};Descending=$true} | Select-Object -First 1;" +
+                "$st = switch ([int]$best.LicenseStatus) { 1 {'Lisansli'} 2 {'Deneme (OOB Grace)'} 3 {'Deneme (OOT Grace)'} 4 {'Gecersiz/Grace'} 5 {'Bildirim (Lisanssiz)'} 6 {'Uzatilmis Deneme'} default {'Lisanssiz'} };" +
+                "Write-Output ($st + ' | Key: ...-' + $best.PartialProductKey)";
+
+            var raw = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psWin}\"").Trim();
+            return string.IsNullOrWhiteSpace(raw) ? "Tespit Edilemedi" : raw;
+        }
+        catch
+        {
+            return "Tespit Edilemedi";
+        }
     }
 
     private static string GetOfficeLicenseInfo()

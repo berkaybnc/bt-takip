@@ -44,6 +44,7 @@ export interface HardwareInventory {
   osName: string;
   osVersion: string;
   osProductKey?: string;
+  osLicenseStatus?: string;
   officeLicenseInfo?: string;
   architecture: string;
   cpuModel: string;
