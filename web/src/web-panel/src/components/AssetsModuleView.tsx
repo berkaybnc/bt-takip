@@ -281,7 +281,7 @@ export function AssetsModuleView({
       const resolveManualUser = (d?: DeviceSummary | null): string => {
         if (d?.assignedUser && d.assignedUser.trim()) return d.assignedUser.trim();
         const act = (d?.activeUser || "").trim();
-        if (!act || act === "-" || /^(system|root|nt authority|local service|network service|administrator|admin)$/i.test(act))
+        if (!act || act === "-" || act.endsWith("$") || /^(system|root|nt authority|local service|network service|administrator|admin)$/i.test(act))
           return "-";
         if (d?.hostname && act.toLowerCase() === d.hostname.toLowerCase()) return "-";
         return act;

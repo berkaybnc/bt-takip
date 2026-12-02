@@ -28,7 +28,7 @@ function colIndexToLetter(zeroBasedIdx: number): string {
 /**
  * Generates and downloads a real Microsoft Excel (.xlsx) workbook using ExcelJS
  * with multiple sheets, styled frozen headers, AutoFilter, auto-fit column widths,
- * and native Excel / Google Sheets Data Validation dropdowns.
+ * and native inline Excel / Google Sheets Data Validation dropdowns (no extra helper tab).
  */
 export async function downloadMultiSheetExcel(
   filename: string,
@@ -43,9 +43,6 @@ export async function downloadMultiSheetExcel(
   wb.created = new Date();
 
   const usedNames = new Set<string>();
-  const hasAnyDropdown = sheets.some((s) => s.dropdowns && s.dropdowns.length > 0);
-  const listsSheet = hasAnyDropdown ? wb.addWorksheet("_Listeler", { state: "hidden" }) : null;
-  let nextListCol = 0;
 
   for (const s of sheets) {
     let safeSheet = (s.name || "Sayfa").replace(/[\\/*?:[\]]/g, " ").trim().slice(0, 31) || "Sayfa";
@@ -96,28 +93,27 @@ export async function downloadMultiSheetExcel(
       ws.autoFilter = `A1:${lastCol}${lastRow}`;
     }
 
-    // Attach native Data Validation dropdowns via hidden _Listeler sheet (no 255-char limit, full Excel + Google Sheets support)
-    if (listsSheet && s.dropdowns && s.dropdowns.length > 0) {
+    // Attach native inline Data Validation dropdowns directly to cells (works in Excel Mac/Win & Google Sheets without any helper sheet)
+    if (s.dropdowns && s.dropdowns.length > 0) {
       const applyUntilRow = Math.max(s.rows.length + 50, 100);
       for (const dd of s.dropdowns) {
         if (!dd.options || dd.options.length === 0) continue;
-        const listColLetter = colIndexToLetter(nextListCol);
-        listsSheet.getCell(`${listColLetter}1`).value = `${safeSheet}_${dd.colIndex}`;
-        dd.options.forEach((opt, i) => {
-          listsSheet.getCell(`${listColLetter}${i + 2}`).value = opt;
-        });
+        // Keep inline formula <= 250 chars per Excel specification
+        const joined = dd.options
+          .map((o) => o.replace(/["',]/g, " ").trim())
+          .filter(Boolean)
+          .join(",");
+        if (!joined || joined.length > 250) continue;
 
-        const formulaRef = `=_Listeler!$${listColLetter}$2:$${listColLetter}$${dd.options.length + 1}`;
         const targetColLetter = colIndexToLetter(dd.colIndex);
         for (let rowNum = 2; rowNum <= applyUntilRow; rowNum++) {
           ws.getCell(`${targetColLetter}${rowNum}`).dataValidation = {
             type: "list",
             allowBlank: true,
             showErrorMessage: false,
-            formulae: [formulaRef]
+            formulae: [`"${joined}"`]
           };
         }
-        nextListCol++;
       }
     }
   }
