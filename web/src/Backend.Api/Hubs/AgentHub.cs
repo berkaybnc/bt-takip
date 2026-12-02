@@ -223,6 +223,14 @@ public sealed class AgentHub(
         return Task.CompletedTask;
     }
 
+    public Task ReportRustDeskStatus(string deviceId, bool installed, string remoteId, string? password, string details)
+    {
+        store.UpdateRustDeskInfo(deviceId, installed, remoteId, password, details);
+        logger.LogInformation("RustDesk status from {DeviceId}: Installed={Installed}, RemoteId={RemoteId}, Details={Details}",
+            deviceId, installed, remoteId, details);
+        return Task.CompletedTask;
+    }
+
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         store.MarkDisconnected(Context.ConnectionId);

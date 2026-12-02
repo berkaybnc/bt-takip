@@ -82,6 +82,9 @@ export interface DeviceSummary {
   tag?: string;
   department?: string;
   notes?: string;
+  rustDeskInstalled?: boolean;
+  rustDeskPassword?: string | null;
+  rustDeskStatusMessage?: string | null;
   openPorts?: number[];
   lastSeenUtc: string;
   location?: DeviceLocation | null;

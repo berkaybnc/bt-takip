@@ -48,7 +48,7 @@ export function AgentDetailView({
   isSuperAdmin?: boolean;
   orgs?: Organization[];
   onBack: () => void;
-  onRemoteConnect: (remoteId: string, hostname: string) => void;
+  onRemoteConnect: (remoteId: string, hostname: string, password?: string | null) => void;
   onRefreshInventory: (deviceId: string) => void;
   onReload?: () => void;
 }) {
@@ -65,6 +65,33 @@ export function AgentDetailView({
   useEffect(() => {
     if (tab === "network") loadSpeedTests();
   }, [tab, device.deviceId]);
+
+  const [rdBusy, setRdBusy] = useState(false);
+  const [rdNotice, setRdNotice] = useState("");
+  const [rdShowPwd, setRdShowPwd] = useState(false);
+
+  const setupRustDesk = async () => {
+    setRdBusy(true);
+    setRdNotice("Ajan üzerinden RustDesk kurulumu ve katılımsız şifre yapılandırması başlatıldı...");
+    try {
+      const r = await authFetch(`${apiBase}/api/devices/${encodeURIComponent(device.deviceId)}/rustdesk/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        setRdNotice(err.error || "RustDesk kurulumu başlatılamadı.");
+      } else {
+        setRdNotice("Komut ajana iletildi. Kurulum ve şifre tanımlaması arka planda sürüyor (15–45 sn)...");
+        setTimeout(() => onReload?.(), 5000);
+        setTimeout(() => onReload?.(), 15000);
+        setTimeout(() => onReload?.(), 30000);
+      }
+    } finally {
+      setRdBusy(false);
+    }
+  };
 
   const runAgentSpeedTest = async () => {
     setSpeedTesting("agent");
@@ -292,9 +319,20 @@ export function AgentDetailView({
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button onClick={onBack} className="btn-dark">← Listeye Dön</button>
             <button onClick={() => onRefreshInventory(device.deviceId)} className="btn-dark">↻ Envanteri Yenile</button>
-            <button onClick={() => onRemoteConnect(device.remoteId, device.hostname)} className="btn-accent">
-              📡 RustDesk Bağlan ({device.remoteId})
-            </button>
+            {device.rustDeskInstalled ? (
+              <button onClick={() => onRemoteConnect(device.remoteId, device.hostname, device.rustDeskPassword)} className="btn-accent">
+                📡 RustDesk Bağlan ({device.remoteId})
+              </button>
+            ) : (
+              <button
+                onClick={setupRustDesk}
+                disabled={!device.isOnline || rdBusy}
+                className="btn-accent"
+                style={{ opacity: !device.isOnline || rdBusy ? 0.5 : 1 }}
+              >
+                {rdBusy ? "Kuruluyor..." : "⬇ RustDesk Kur & Hazırla"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -432,6 +470,75 @@ export function AgentDetailView({
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div className="card" style={{ padding: 18 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                <h3 style={{ margin: 0, fontSize: 15 }}>📡 RustDesk Uzak Erişim</h3>
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: "2px 9px",
+                    borderRadius: 999,
+                    background: device.rustDeskInstalled ? "rgba(20,83,45,0.6)" : "rgba(120,53,15,0.5)",
+                    color: device.rustDeskInstalled ? "#4ade80" : "#fde68a"
+                  }}
+                >
+                  {device.rustDeskInstalled ? "✓ Kurulu & Hazır" : "○ Kurulu Değil"}
+                </span>
+              </div>
+              <DetailRow label="RustDesk ID" value={device.rustDeskInstalled ? device.remoteId : "Henüz kurulmadı"} mono />
+              <DetailRow
+                label="Katılımsız Şifre"
+                value={
+                  device.rustDeskPassword
+                    ? rdShowPwd
+                      ? device.rustDeskPassword
+                      : "••••••••••"
+                    : "Henüz atanmadı"
+                }
+                mono
+              />
+              {(rdNotice || device.rustDeskStatusMessage) && (
+                <div style={{ marginTop: 8, padding: "7px 10px", borderRadius: 7, background: "rgba(59,130,246,0.1)", border: "1px solid rgba(59,130,246,0.3)", color: "#93c5fd", fontSize: 11.5 }}>
+                  {rdNotice || device.rustDeskStatusMessage}
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+                {device.rustDeskInstalled && (
+                  <button
+                    onClick={() => onRemoteConnect(device.remoteId, device.hostname, device.rustDeskPassword)}
+                    className="btn-accent"
+                  >
+                    ⚡ RustDesk Bağlan
+                  </button>
+                )}
+                <button
+                  onClick={setupRustDesk}
+                  disabled={!device.isOnline || rdBusy}
+                  className="btn-dark"
+                  style={{ opacity: !device.isOnline || rdBusy ? 0.5 : 1 }}
+                >
+                  {rdBusy ? "İşleniyor..." : device.rustDeskInstalled ? "🔑 Yeni Şifre Ata" : "⬇ Uzaktan RustDesk Kur"}
+                </button>
+                {device.rustDeskPassword && (
+                  <>
+                    <button onClick={() => setRdShowPwd((v) => !v)} className="btn-dark">
+                      {rdShowPwd ? "Gizle" : "👁 Göster"}
+                    </button>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard?.writeText(device.rustDeskPassword || "");
+                        setRdNotice("Katılımsız şifre panoya kopyalandı.");
+                      }}
+                      className="btn-dark"
+                    >
+                      📋 Şifreyi Kopyala
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
             <div className="card" style={{ padding: 18 }}>
               <h3 style={{ margin: "0 0 12px", fontSize: 15 }}>Aktif Uyarılar ({deviceAlerts.length})</h3>
               {deviceAlerts.length === 0 ? (

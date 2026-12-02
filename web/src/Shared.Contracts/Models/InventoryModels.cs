@@ -61,6 +61,7 @@ public sealed record HardwareInventoryDto
     public string ActiveUser { get; init; } = string.Empty;
     public string AgentVersion { get; init; } = "1.0.0";
     public string CustomerToken { get; init; } = string.Empty;
+    public bool RustDeskInstalled { get; init; }
     public List<DiskInfoDto> Disks { get; init; } = new();
     public List<NetworkInterfaceDto> NetworkInterfaces { get; init; } = new();
     public List<InstalledSoftwareDto> InstalledSoftware { get; init; } = new();
@@ -106,6 +107,9 @@ public sealed record DeviceSummaryDto
     public string Tag { get; init; } = string.Empty;
     public string Department { get; init; } = string.Empty;
     public string Notes { get; init; } = string.Empty;
+    public bool RustDeskInstalled { get; init; }
+    public string? RustDeskPassword { get; init; }
+    public string? RustDeskStatusMessage { get; init; }
     public List<int> OpenPorts { get; init; } = new();
     public DateTime LastSeenUtc { get; init; }
     public DeviceLocationDto? Location { get; init; }

@@ -61,6 +61,7 @@ public sealed record HardwareInventoryDto
     public string ActiveUser { get; init; } = string.Empty;
     public string AgentVersion { get; init; } = "1.0.0";
     public string CustomerToken { get; init; } = string.Empty;
+    public bool RustDeskInstalled { get; init; }
     public List<DiskInfoDto> Disks { get; init; } = new();
     public List<NetworkInterfaceDto> NetworkInterfaces { get; init; } = new();
     public List<InstalledSoftwareDto> InstalledSoftware { get; init; } = new();
@@ -91,6 +92,8 @@ public sealed record DeviceSummaryDto
     public string DeviceId { get; init; } = string.Empty;
     public string RemoteId { get; init; } = string.Empty;
     public string Hostname { get; init; } = string.Empty;
+    public string CustomerToken { get; init; } = string.Empty;
+    public string CompanyName { get; init; } = string.Empty;
     public string OsName { get; init; } = string.Empty;
     public string ActiveUser { get; init; } = string.Empty;
     public string AgentVersion { get; init; } = "1.0.0";
@@ -104,9 +107,25 @@ public sealed record DeviceSummaryDto
     public string Tag { get; init; } = string.Empty;
     public string Department { get; init; } = string.Empty;
     public string Notes { get; init; } = string.Empty;
+    public bool RustDeskInstalled { get; init; }
+    public string? RustDeskPassword { get; init; }
+    public string? RustDeskStatusMessage { get; init; }
     public List<int> OpenPorts { get; init; } = new();
     public DateTime LastSeenUtc { get; init; }
+    public DeviceLocationDto? Location { get; init; }
     public HardwareInventoryDto? LatestInventory { get; init; }
+}
+
+public sealed record DeviceLocationDto
+{
+    public string PublicIp { get; init; } = string.Empty;
+    public string City { get; init; } = string.Empty;
+    public string Region { get; init; } = string.Empty;
+    public string Country { get; init; } = string.Empty;
+    public string Isp { get; init; } = string.Empty;
+    public double Latitude { get; init; }
+    public double Longitude { get; init; }
+    public DateTime ResolvedAtUtc { get; init; } = DateTime.UtcNow;
 }
 
 public sealed record DeviceMetaUpdateDto

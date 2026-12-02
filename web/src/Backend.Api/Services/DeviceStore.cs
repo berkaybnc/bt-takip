@@ -14,6 +14,9 @@ public sealed class DeviceRecord
     public string Tag { get; set; } = string.Empty;
     public string Department { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    public bool RustDeskInstalled { get; set; }
+    public string? RustDeskPassword { get; set; }
+    public string? RustDeskStatusMessage { get; set; }
     public DeviceLocationDto? Location { get; set; }
     public HardwareInventoryDto? LatestInventory { get; set; }
     public TelemetrySnapshotDto? LatestTelemetry { get; set; }
@@ -30,6 +33,9 @@ internal sealed class PersistedDeviceRecord
     public string Tag { get; set; } = string.Empty;
     public string Department { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    public bool RustDeskInstalled { get; set; }
+    public string? RustDeskPassword { get; set; }
+    public string? RustDeskStatusMessage { get; set; }
     public DeviceLocationDto? Location { get; set; }
     public HardwareInventoryDto? LatestInventory { get; set; }
     public TelemetrySnapshotDto? LatestTelemetry { get; set; }
@@ -70,6 +76,9 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                     Tag = p.Tag,
                     Department = p.Department,
                     Notes = p.Notes,
+                    RustDeskInstalled = p.RustDeskInstalled || (p.LatestInventory?.RustDeskInstalled ?? false),
+                    RustDeskPassword = p.RustDeskPassword,
+                    RustDeskStatusMessage = p.RustDeskStatusMessage,
                     Location = p.Location,
                     LatestInventory = p.LatestInventory,
                     LatestTelemetry = p.LatestTelemetry,
@@ -130,6 +139,9 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                 Tag = d.Tag,
                 Department = d.Department,
                 Notes = d.Notes,
+                RustDeskInstalled = d.RustDeskInstalled,
+                RustDeskPassword = d.RustDeskPassword,
+                RustDeskStatusMessage = d.RustDeskStatusMessage,
                 Location = d.Location,
                 LatestInventory = d.LatestInventory,
                 LatestTelemetry = d.LatestTelemetry,
@@ -290,6 +302,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                     ConnectionId = connectionId,
                     RemoteId = inventory.RemoteId,
                     CustomerToken = inventory.CustomerToken,
+                    RustDeskInstalled = inventory.RustDeskInstalled,
                     IsOnline = true,
                     LastSeenUtc = DateTime.UtcNow,
                     LatestInventory = inventory
@@ -303,6 +316,7 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                 previousInventory = existing.LatestInventory;
                 existing.ConnectionId = connectionId;
                 existing.RemoteId = KeepBest(inventory.RemoteId, existing.RemoteId);
+                if (inventory.RustDeskInstalled) existing.RustDeskInstalled = true;
                 if (!string.IsNullOrWhiteSpace(inventory.CustomerToken))
                     existing.CustomerToken = inventory.CustomerToken;
                 existing.IsOnline = true;
@@ -315,6 +329,18 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
         RecordActivitySample();
         PersistDevices(force: true);
         return record;
+    }
+
+    public void UpdateRustDeskInfo(string deviceId, bool installed, string remoteId, string? password, string details)
+    {
+        if (_devices.TryGetValue(deviceId, out var rec))
+        {
+            rec.RustDeskInstalled = installed;
+            if (!string.IsNullOrWhiteSpace(remoteId)) rec.RemoteId = remoteId.Trim();
+            if (!string.IsNullOrWhiteSpace(password)) rec.RustDeskPassword = password.Trim();
+            if (!string.IsNullOrWhiteSpace(details)) rec.RustDeskStatusMessage = details.Trim();
+            PersistDevices(force: true);
+        }
     }
 
     public bool DeleteDevice(string deviceId)
@@ -502,6 +528,9 @@ public sealed class DeviceStore(AlertEngine alertEngine, TenantLicenseService te
                     Tag = d.Tag,
                     Department = d.Department,
                     Notes = d.Notes,
+                    RustDeskInstalled = d.RustDeskInstalled || (d.LatestInventory?.RustDeskInstalled ?? false),
+                    RustDeskPassword = d.RustDeskPassword,
+                    RustDeskStatusMessage = d.RustDeskStatusMessage,
                     OpenPorts = d.LatestTelemetry?.OpenPorts ?? [],
                     LastSeenUtc = d.LastSeenUtc,
                     Location = d.Location,

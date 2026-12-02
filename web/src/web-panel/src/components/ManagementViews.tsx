@@ -75,7 +75,7 @@ export function AgentsListView({
   devices: DeviceSummary[];
   searchText: string;
   onSelectAgent: (d: DeviceSummary) => void;
-  onRemoteConnect: (remoteId: string, hostname: string) => void;
+  onRemoteConnect: (remoteId: string, hostname: string, password?: string | null) => void;
   onRefreshInventory: (deviceId: string) => void;
   onDeleteDevice?: (deviceId: string, hostname: string) => void;
   onUpdateAllAgents?: () => void;
@@ -362,26 +362,44 @@ export function AgentsListView({
                       {formatPlatformLabel(d.osName, d.latestInventory?.osVersion)}
                     </td>
                     <td style={{ padding: "10px 10px", whiteSpace: "nowrap" }}>
-                      <button
-                        onClick={() => onRemoteConnect(d.remoteId, d.hostname)}
-                        title="RustDesk ile bağlan"
-                        style={{
-                          background: "transparent",
-                          border: "none",
-                          color: d.isOnline ? "#4ade80" : "#a1a1aa",
-                          fontFamily: "monospace",
-                          fontSize: 12,
-                          cursor: "pointer",
-                          padding: 0,
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 5
-                        }}
-                      >
-                        <span style={{ color: d.isOnline ? "#22c55e" : "#71717a" }}>●</span>
-                        <span style={{ color: "#e4e4e7" }}>{d.remoteId}</span>
-                        <span style={{ color: "#60a5fa", fontSize: 11 }}>↗</span>
-                      </button>
+                      {d.rustDeskInstalled ? (
+                        <button
+                          onClick={() => onRemoteConnect(d.remoteId, d.hostname, d.rustDeskPassword)}
+                          title={d.rustDeskPassword ? "RustDesk ile bağlan (şifre panoya kopyalanır)" : "RustDesk ile bağlan"}
+                          style={{
+                            background: "transparent",
+                            border: "none",
+                            color: d.isOnline ? "#4ade80" : "#a1a1aa",
+                            fontFamily: "monospace",
+                            fontSize: 12,
+                            cursor: "pointer",
+                            padding: 0,
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 5
+                          }}
+                        >
+                          <span style={{ color: d.isOnline ? "#22c55e" : "#71717a" }}>●</span>
+                          <span style={{ color: "#e4e4e7" }}>{d.remoteId}</span>
+                          <span style={{ color: "#60a5fa", fontSize: 11 }}>↗</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => onSelectAgent(d)}
+                          title="Cihaz detayından RustDesk'i uzaktan tek tıkla kurabilirsiniz"
+                          style={{
+                            background: "rgba(120,53,15,0.35)",
+                            border: "1px solid rgba(245,158,11,0.35)",
+                            color: "#fde68a",
+                            fontSize: 11,
+                            padding: "2px 8px",
+                            borderRadius: 6,
+                            cursor: "pointer"
+                          }}
+                        >
+                          ⬇ RustDesk Kur
+                        </button>
+                      )}
                     </td>
                     <td style={{ padding: "10px 10px" }}>
                       <InlineBar value={cpu} color={cpu >= 85 ? "#ef4444" : "#3b82f6"} />

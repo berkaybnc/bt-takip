@@ -169,11 +169,14 @@ public sealed class SystemInventoryCollector
         var software = CollectInstalledSoftware();
 
         var (osName, osVersion) = GetOsNameAndVersion();
+        var rdInstalled = RustDeskManager.IsInstalled();
+        var liveRdId = rdInstalled ? RustDeskManager.GetRealId() : null;
+        var effectiveRemoteId = !string.IsNullOrWhiteSpace(liveRdId) ? liveRdId : _remoteId;
 
         return new HardwareInventoryDto
         {
             DeviceId = _deviceId,
-            RemoteId = _remoteId,
+            RemoteId = effectiveRemoteId,
             Hostname = Environment.MachineName,
             OsName = osName,
             OsVersion = osVersion,
@@ -192,6 +195,7 @@ public sealed class SystemInventoryCollector
             ActiveUser = Environment.UserName,
             AgentVersion = AgentAutoUpdater.GetEffectiveVersion(),
             CustomerToken = customerToken,
+            RustDeskInstalled = rdInstalled,
             Disks = disks,
             NetworkInterfaces = networks,
             InstalledSoftware = software,

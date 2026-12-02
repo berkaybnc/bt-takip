@@ -153,6 +153,19 @@ public sealed class Worker(
             _ = AgentAutoUpdater.CheckAndApplyUpdateAsync(serverUrl, logger, stoppingToken);
         });
 
+        _connection.On<string?>("EnsureRustDeskInstalled", async desiredPassword =>
+        {
+            WriteAgentLog("EnsureRustDeskInstalled command received from server.");
+            var (installed, remoteId, password, details) = await RustDeskManager.EnsureInstalledAndConfigureAsync(desiredPassword, stoppingToken);
+            WriteAgentLog($"RustDesk setup result: Installed={installed}, RemoteId={remoteId}, Details={details}");
+            if (_connection.State == HubConnectionState.Connected)
+            {
+                await _connection.InvokeAsync("ReportRustDeskStatus", collector.DeviceId, installed, remoteId, password, details, stoppingToken);
+                var updatedInv = await Task.Run(() => collector.CollectInventory(customerToken), stoppingToken);
+                await _connection.InvokeAsync("SendInventory", updatedInv, stoppingToken);
+            }
+        });
+
         _ransomwareWatcher.Start(collector.DeviceId, Environment.MachineName, async alert =>
         {
             if (_connection?.State == HubConnectionState.Connected)

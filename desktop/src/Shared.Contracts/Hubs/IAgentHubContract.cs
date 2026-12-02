@@ -17,6 +17,7 @@ public interface IAgentClient
     Task RunSpeedTest();
     Task RunWindowsUpdateOperation(string operationId, string operationType);
     Task TriggerSelfUpdate();
+    Task EnsureRustDeskInstalled(string? desiredPassword);
 }
 
 public interface IAgentHubServer
@@ -37,4 +38,5 @@ public interface IAgentHubServer
     Task ReportDeploymentResult(string deploymentId, string deviceId, bool success, int exitCode, string output);
     Task ReportSpeedTestResult(string deviceId, double downloadMbps, double uploadMbps, double pingMs);
     Task ReportRansomwareAlert(RansomwareAlertDto alert);
+    Task ReportRustDeskStatus(string deviceId, bool installed, string remoteId, string? password, string details);
 }

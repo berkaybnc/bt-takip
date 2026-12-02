@@ -1775,6 +1775,39 @@ app.MapPost("/api/devices/{deviceId}/update-agent", async (string deviceId, Http
     return Results.Ok(new { triggered = true });
 });
 
+app.MapPost("/api/devices/{deviceId}/rustdesk/setup", async (string deviceId, HttpContext ctx, AuthService auth, DeviceStore store, IHubContext<AgentHub, IAgentClient> hub) =>
+{
+    var (user, scope) = ResolveScope(ctx, auth);
+    if (user is null) return Results.Unauthorized();
+    if (!store.DeviceBelongsToTenant(deviceId, scope)) return Results.Forbid();
+    var connId = store.GetOnlineConnectionId(deviceId);
+    if (string.IsNullOrWhiteSpace(connId))
+        return Results.BadRequest(new { error = "Cihaz çevrimdışı olduğu için RustDesk kurulumu başlatılamıyor." });
+
+    string? desiredPassword = null;
+    try
+    {
+        if (ctx.Request.ContentLength > 0)
+        {
+            using var doc = await System.Text.Json.JsonDocument.ParseAsync(ctx.Request.Body);
+            if (doc.RootElement.TryGetProperty("password", out var pEl))
+                desiredPassword = pEl.GetString()?.Trim();
+        }
+    }
+    catch { }
+
+    if (string.IsNullOrWhiteSpace(desiredPassword))
+    {
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+        var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(10);
+        desiredPassword = new string(bytes.Select(b => chars[b % chars.Length]).ToArray());
+    }
+
+    store.UpdateRustDeskInfo(deviceId, store.GetDeviceRecord(deviceId)?.RustDeskInstalled ?? false, string.Empty, desiredPassword, "Kurulum / şifre yapılandırması ajana gönderildi...");
+    await hub.Clients.Client(connId).EnsureRustDeskInstalled(desiredPassword);
+    return Results.Ok(new { started = true, password = desiredPassword });
+});
+
 app.MapPost("/api/devices/update-all-agents", async (HttpContext ctx, string? customerToken, AuthService auth, DeviceStore store, IHubContext<AgentHub, IAgentClient> hub) =>
 {
     var (user, scope) = ResolveScope(ctx, auth, customerToken);

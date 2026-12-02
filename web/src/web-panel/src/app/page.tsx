@@ -158,7 +158,7 @@ export default function ControlPanelPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, companyFilter]);
 
-  const triggerRemoteConnect = async (remoteId: string, hostname: string) => {
+  const triggerRemoteConnect = async (remoteId: string, hostname: string, password?: string | null) => {
     const cleanId = remoteId.replace(/\s+/g, "").trim();
     if (!cleanId) {
       setToast(`${hostname} için RustDesk ID bulunamadı.`);
@@ -166,14 +166,18 @@ export default function ControlPanelPage() {
     }
 
     try {
-      await navigator.clipboard?.writeText(cleanId);
+      await navigator.clipboard?.writeText(password ? password : cleanId);
     } catch {
       // Ignore clipboard permission errors
     }
 
     // Launch local RustDesk client directly via URI protocol
     window.location.href = `rustdesk://${cleanId}`;
-    setToast(`RustDesk başlatılıyor: ${hostname} (ID: ${cleanId} panoya kopyalandı).`);
+    setToast(
+      password
+        ? `RustDesk açılıyor: ${hostname} (ID: ${cleanId} • Şifre panoya kopyalandı: ${password})`
+        : `RustDesk başlatılıyor: ${hostname} (ID: ${cleanId} panoya kopyalandı).`
+    );
   };
 
   const triggerInventoryRefresh = async (deviceId: string) => {

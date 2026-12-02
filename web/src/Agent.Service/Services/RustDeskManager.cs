@@ -1,0 +1,330 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace Agent.Service.Services;
+
+/// <summary>
+/// Detects, silently installs, configures unattended passwords, and reads real IDs
+/// from the official RustDesk client across Windows, macOS, and Linux.
+/// </summary>
+public static class RustDeskManager
+{
+    public static string? FindExecutable()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            var cands = new[]
+            {
+                @"C:\Program Files\RustDesk\rustdesk.exe",
+                @"C:\Program Files (x86)\RustDesk\rustdesk.exe"
+            };
+            return cands.FirstOrDefault(File.Exists);
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            const string macExe = "/Applications/RustDesk.app/Contents/MacOS/RustDesk";
+            return File.Exists(macExe) ? macExe : null;
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        {
+            var cands = new[] { "/usr/bin/rustdesk", "/usr/local/bin/rustdesk" };
+            return cands.FirstOrDefault(File.Exists);
+        }
+
+        return null;
+    }
+
+    public static bool IsInstalled() => FindExecutable() is not null;
+
+    public static string? GetRealId()
+    {
+        try
+        {
+            var exe = FindExecutable();
+            if (exe is not null)
+            {
+                var id = RunCommand(exe, "--get-id", 6000).Trim();
+                if (id.Length >= 6 && id.All(char.IsDigit))
+                    return FormatId(id);
+            }
+
+            foreach (var toml in GetTomlCandidates())
+            {
+                var id = ParseTomlId(toml);
+                if (!string.IsNullOrWhiteSpace(id))
+                    return FormatId(id);
+            }
+        }
+        catch { }
+
+        return null;
+    }
+
+    public static async Task<(bool Installed, string RemoteId, string? Password, string Details)> EnsureInstalledAndConfigureAsync(
+        string? desiredPassword,
+        CancellationToken ct)
+    {
+        try
+        {
+            var exe = FindExecutable();
+            var justInstalled = false;
+
+            if (exe is null)
+            {
+                var (ok, installMsg) = await InstallOfficialRustDeskAsync(ct);
+                if (!ok)
+                    return (false, string.Empty, desiredPassword, $"RustDesk kurulumu başarısız: {installMsg}");
+
+                justInstalled = true;
+                // Wait briefly for installer to finalize service & binary
+                for (var i = 0; i < 10; i++)
+                {
+                    exe = FindExecutable();
+                    if (exe is not null) break;
+                    await Task.Delay(1500, ct);
+                }
+
+                if (exe is null)
+                    return (false, string.Empty, desiredPassword, "RustDesk kuruldu ancak çalıştırılabilir dosya henüz bulunamadı.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(desiredPassword))
+            {
+                RunCommand(exe, $"--password \"{desiredPassword.Trim()}\"", 10000);
+            }
+
+            // Wait up to 8 seconds for RustDesk ID generation on fresh install
+            string? realId = null;
+            for (var i = 0; i < 4; i++)
+            {
+                realId = GetRealId();
+                if (!string.IsNullOrWhiteSpace(realId)) break;
+                await Task.Delay(2000, ct);
+            }
+
+            var status = justInstalled
+                ? "RustDesk sessizce kuruldu ve katılımsız erişim şifresi tanımlandı."
+                : "RustDesk doğrulandı ve katılımsız erişim şifresi güncellendi.";
+
+            return (true, realId ?? string.Empty, desiredPassword, status);
+        }
+        catch (Exception ex)
+        {
+            return (IsInstalled(), GetRealId() ?? string.Empty, desiredPassword, $"Hata: {ex.Message}");
+        }
+    }
+
+    private static async Task<(bool Ok, string Message)> InstallOfficialRustDeskAsync(CancellationToken ct)
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            // 1. Try direct official GitHub release installer (works cleanly under LocalSystem service!)
+            var url = await ResolveLatestAssetUrlAsync(name =>
+                name.EndsWith("x86_64.exe", StringComparison.OrdinalIgnoreCase) &&
+                name.StartsWith("rustdesk-", StringComparison.OrdinalIgnoreCase), ct);
+
+            if (!string.IsNullOrWhiteSpace(url))
+            {
+                var tmpExe = Path.Combine(Path.GetTempPath(), "rustdesk-setup.exe");
+                await DownloadFileAsync(url, tmpExe, ct);
+                var (code, output) = await RunCommandAsync(tmpExe, "--silent-install", 180_000, ct);
+                try { File.Delete(tmpExe); } catch { }
+                if (code == 0 || FindExecutable() is not null)
+                    return (true, "Official RustDesk installer succeeded.");
+                return (false, string.IsNullOrWhiteSpace(output) ? $"Exit code {code}" : output);
+            }
+
+            // 2. Fallback to winget
+            var (wCode, wOut) = await RunCommandAsync("winget",
+                "install --id RustDesk.RustDesk -e --silent --accept-package-agreements --accept-source-agreements",
+                180_000, ct);
+            return (wCode == 0 || FindExecutable() is not null, wOut);
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var isArm = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+            var url = await ResolveLatestAssetUrlAsync(name =>
+                name.EndsWith(".dmg", StringComparison.OrdinalIgnoreCase) &&
+                (isArm
+                    ? name.Contains("aarch64", StringComparison.OrdinalIgnoreCase) || name.Contains("arm64", StringComparison.OrdinalIgnoreCase)
+                    : name.Contains("x86_64", StringComparison.OrdinalIgnoreCase)), ct);
+
+            if (string.IsNullOrWhiteSpace(url))
+                return (false, "macOS RustDesk indirme bağlantısı bulunamadı.");
+
+            var dmgPath = Path.Combine(Path.GetTempPath(), "rustdesk-mac.dmg");
+            const string mountPoint = "/Volumes/RustDeskInstallTmp";
+            await DownloadFileAsync(url, dmgPath, ct);
+
+            await RunCommandAsync("hdiutil", $"attach \"{dmgPath}\" -mountpoint \"{mountPoint}\" -nobrowse -quiet", 60_000, ct);
+            var appSrc = Path.Combine(mountPoint, "RustDesk.app");
+            if (Directory.Exists(appSrc))
+            {
+                await RunCommandAsync("rm", "-rf /Applications/RustDesk.app", 15_000, ct);
+                await RunCommandAsync("cp", $"-R \"{appSrc}\" /Applications/RustDesk.app", 60_000, ct);
+            }
+            await RunCommandAsync("hdiutil", $"detach \"{mountPoint}\" -quiet", 30_000, ct);
+            try { File.Delete(dmgPath); } catch { }
+            return (FindExecutable() is not null, "macOS RustDesk kurulumu tamamlandı.");
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        {
+            var url = await ResolveLatestAssetUrlAsync(name =>
+                name.EndsWith("x86_64.deb", StringComparison.OrdinalIgnoreCase), ct);
+            if (string.IsNullOrWhiteSpace(url))
+                return (false, "Linux RustDesk .deb paketi bulunamadı.");
+
+            var debPath = Path.Combine(Path.GetTempPath(), "rustdesk.deb");
+            await DownloadFileAsync(url, debPath, ct);
+            await RunCommandAsync("dpkg", $"-i \"{debPath}\"", 120_000, ct);
+            await RunCommandAsync("apt-get", "install -f -y", 120_000, ct);
+            try { File.Delete(debPath); } catch { }
+            return (FindExecutable() is not null, "Linux RustDesk kurulumu tamamlandı.");
+        }
+
+        return (false, "Desteklenmeyen işletim sistemi.");
+    }
+
+    private static async Task<string?> ResolveLatestAssetUrlAsync(Func<string, bool> predicate, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("BTTakip-Agent/1.2");
+        var json = await http.GetStringAsync("https://api.github.com/repos/rustdesk/rustdesk/releases/latest", ct);
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("assets", out var assets)) return null;
+
+        foreach (var asset in assets.EnumerateArray())
+        {
+            var name = asset.TryGetProperty("name", out var nEl) ? nEl.GetString() : null;
+            var url = asset.TryGetProperty("browser_download_url", out var uEl) ? uEl.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(url) && predicate(name))
+                return url;
+        }
+        return null;
+    }
+
+    private static async Task DownloadFileAsync(string url, string destination, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("BTTakip-Agent/1.2");
+        await using var fs = File.Create(destination);
+        await using var stream = await http.GetStreamAsync(url, ct);
+        await stream.CopyToAsync(fs, ct);
+    }
+
+    private static IEnumerable<string> GetTomlCandidates()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return
+            [
+                @"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml",
+                @"C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk\config\RustDesk.toml",
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RustDesk", "config", "RustDesk.toml")
+            ];
+        }
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            return
+            [
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Preferences", "com.carriez.RustDesk", "RustDesk.toml"),
+                "/var/root/Library/Preferences/com.carriez.RustDesk/RustDesk.toml"
+            ];
+        }
+        return
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "rustdesk", "RustDesk.toml"),
+            "/root/.config/rustdesk/RustDesk.toml"
+        ];
+    }
+
+    private static string? ParseTomlId(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            foreach (var line in File.ReadLines(path))
+            {
+                var trimmed = line.Trim();
+                if (trimmed.StartsWith("id ", StringComparison.OrdinalIgnoreCase) || trimmed.StartsWith("id=", StringComparison.OrdinalIgnoreCase))
+                {
+                    var parts = trimmed.Split('=', 2);
+                    if (parts.Length == 2)
+                    {
+                        var val = parts[1].Trim().Trim('\'', '"', ' ');
+                        if (val.Length >= 6 && val.All(char.IsDigit)) return val;
+                    }
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static string FormatId(string digits)
+    {
+        var clean = new string(digits.Where(char.IsDigit).ToArray());
+        if (clean.Length == 9) return $"{clean[..3]} {clean[3..6]} {clean[6..9]}";
+        return clean;
+    }
+
+    private static string RunCommand(string fileName, string arguments, int timeoutMs)
+    {
+        try
+        {
+            using var proc = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = fileName,
+                    Arguments = arguments,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+            proc.Start();
+            var output = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(timeoutMs);
+            return output;
+        }
+        catch { return string.Empty; }
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunCommandAsync(string fileName, string arguments, int timeoutMs, CancellationToken ct)
+    {
+        try
+        {
+            using var proc = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = fileName,
+                    Arguments = arguments,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+            proc.Start();
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+            var stderrTask = proc.StandardError.ReadToEndAsync(ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeoutMs);
+            await proc.WaitForExitAsync(timeoutCts.Token);
+            var combined = (await stdoutTask + "\n" + await stderrTask).Trim();
+            return (proc.ExitCode, combined.Length > 500 ? combined[..500] : combined);
+        }
+        catch (Exception ex)
+        {
+            return (-1, ex.Message);
+        }
+    }
+}
