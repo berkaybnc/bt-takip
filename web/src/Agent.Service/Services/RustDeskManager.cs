@@ -43,18 +43,26 @@ public static class RustDeskManager
     {
         try
         {
+            // 1. Prefer the active RustDesk service / desktop user config (RustDesk.toml)
+            //    so running as LocalSystem/root never creates a separate phantom ID!
+            var tomlFiles = GetTomlCandidates()
+                .Where(File.Exists)
+                .OrderByDescending(p => File.GetLastWriteTimeUtc(p))
+                .ToList();
+
+            foreach (var toml in tomlFiles)
+            {
+                var id = ParseTomlId(toml);
+                if (!string.IsNullOrWhiteSpace(id))
+                    return FormatId(id);
+            }
+
+            // 2. Fallback to CLI --get-id only if no RustDesk.toml exists yet
             var exe = FindExecutable();
             if (exe is not null)
             {
                 var id = RunCommand(exe, "--get-id", 6000).Trim();
                 if (id.Length >= 6 && id.All(char.IsDigit))
-                    return FormatId(id);
-            }
-
-            foreach (var toml in GetTomlCandidates())
-            {
-                var id = ParseTomlId(toml);
-                if (!string.IsNullOrWhiteSpace(id))
                     return FormatId(id);
             }
         }
@@ -257,28 +265,61 @@ public static class RustDeskManager
 
     private static IEnumerable<string> GetTomlCandidates()
     {
+        var list = new List<string>();
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            return
-            [
-                @"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml",
-                @"C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk\config\RustDesk.toml",
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RustDesk", "config", "RustDesk.toml")
-            ];
+            // Priority 1: Windows RustDesk service profile (LocalService)
+            list.Add(@"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml");
+            // Priority 2: Logged-in user profiles (C:\Users\<user>\AppData\Roaming\RustDesk\config\RustDesk.toml)
+            try
+            {
+                if (Directory.Exists(@"C:\Users"))
+                {
+                    foreach (var userDir in Directory.GetDirectories(@"C:\Users"))
+                    {
+                        var name = Path.GetFileName(userDir);
+                        if (name is "Public" or "Default" or "Default User" or "All Users") continue;
+                        list.Add(Path.Combine(userDir, "AppData", "Roaming", "RustDesk", "config", "RustDesk.toml"));
+                    }
+                }
+            }
+            catch { }
+            // Priority 3: Current process AppData / LocalSystem fallback
+            list.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RustDesk", "config", "RustDesk.toml"));
+            list.Add(@"C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk\config\RustDesk.toml");
+            return list.Distinct(StringComparer.OrdinalIgnoreCase);
         }
+
         if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
         {
-            return
-            [
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Preferences", "com.carriez.RustDesk", "RustDesk.toml"),
-                "/var/root/Library/Preferences/com.carriez.RustDesk/RustDesk.toml"
-            ];
+            try
+            {
+                if (Directory.Exists("/Users"))
+                {
+                    foreach (var userDir in Directory.GetDirectories("/Users"))
+                    {
+                        var name = Path.GetFileName(userDir);
+                        if (name is "Shared" or "Guest") continue;
+                        list.Add(Path.Combine(userDir, "Library", "Preferences", "com.carriez.RustDesk", "RustDesk.toml"));
+                    }
+                }
+            }
+            catch { }
+            list.Add("/var/root/Library/Preferences/com.carriez.RustDesk/RustDesk.toml");
+            return list.Distinct();
         }
-        return
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "rustdesk", "RustDesk.toml"),
-            "/root/.config/rustdesk/RustDesk.toml"
-        ];
+
+        try
+        {
+            if (Directory.Exists("/home"))
+            {
+                foreach (var userDir in Directory.GetDirectories("/home"))
+                    list.Add(Path.Combine(userDir, ".config", "rustdesk", "RustDesk.toml"));
+            }
+        }
+        catch { }
+        list.Add("/root/.config/rustdesk/RustDesk.toml");
+        return list.Distinct();
     }
 
     private static string? ParseTomlId(string path)

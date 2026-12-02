@@ -23,7 +23,7 @@ public sealed class SystemInventoryCollector
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
         _deviceId = Convert.ToHexString(hash)[..16].ToLowerInvariant();
 
-        var rustDeskId = DetectRustDeskId();
+        var rustDeskId = RustDeskManager.GetRealId();
         if (!string.IsNullOrWhiteSpace(rustDeskId))
         {
             _remoteId = rustDeskId;
