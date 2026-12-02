@@ -32,6 +32,18 @@ function formatPlatformLabel(osName?: string, osVersion?: string): string {
 
   if (lower.includes("mac") || lower.includes("darwin")) {
     if (/macos\s+\d/i.test(rawName)) return ` ${rawName}`;
+    const dm = rawVer.match(/darwin\s+(\d+)/i);
+    if (dm) {
+      const macMap: Record<number, string> = {
+        25: "macOS 26 (Tahoe)",
+        24: "macOS 15 (Sequoia)",
+        23: "macOS 14 (Sonoma)",
+        22: "macOS 13 (Ventura)",
+        21: "macOS 12 (Monterey)",
+        20: "macOS 11 (Big Sur)"
+      };
+      return ` ${macMap[parseInt(dm[1], 10)] ?? "macOS"}`;
+    }
     return ` ${rawName || "macOS"}`;
   }
 

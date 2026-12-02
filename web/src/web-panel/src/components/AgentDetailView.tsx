@@ -357,6 +357,23 @@ export function AgentDetailView({
                       return b >= 22000 ? `Windows 11 (Build ${b})` : `Windows 10 (Build ${b})`;
                     }
                   }
+                  if (n.toLowerCase() === "macos" && /darwin\s+(\d+)\.(\d+)/i.test(v)) {
+                    const dm = v.match(/darwin\s+(\d+)\.(\d+)(?:\.(\d+))?/i);
+                    if (dm) {
+                      const darwinMajor = parseInt(dm[1], 10);
+                      const darwinVer = `${dm[1]}.${dm[2]}${dm[3] ? `.${dm[3]}` : ""}`;
+                      const macMap: Record<number, string> = {
+                        25: "macOS 26 (Tahoe)",
+                        24: "macOS 15 (Sequoia)",
+                        23: "macOS 14 (Sonoma)",
+                        22: "macOS 13 (Ventura)",
+                        21: "macOS 12 (Monterey)",
+                        20: "macOS 11 (Big Sur)"
+                      };
+                      const friendly = macMap[darwinMajor] ?? `macOS (Darwin ${darwinMajor})`;
+                      return `${friendly} — Kernel ${darwinVer}`;
+                    }
+                  }
                   return v ? `${n} — ${v}` : n || "-";
                 })()}
               />
