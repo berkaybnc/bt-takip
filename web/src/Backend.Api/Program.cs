@@ -271,6 +271,10 @@ app.MapPost("/api/users", (HttpContext ctx, CreateUserRequestDto req, AuthServic
     if (user is null) return Results.Unauthorized();
     if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password))
         return Results.BadRequest(new { error = "E-posta ve şifre zorunludur." });
+    if (auth.IsProtectedSuperAdminEmail(req.Email))
+        return Results.BadRequest(new { error = "Süper Admin e-posta adresi yeni kullanıcı olarak kullanılamaz." });
+    if (auth.EmailExists(req.Email))
+        return Results.Conflict(new { error = "Bu e-posta adresi sistemde zaten kayıtlı. Lütfen farklı bir e-posta girin." });
 
     var targetToken = string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
         ? req.CustomerToken?.Trim()
@@ -432,6 +436,18 @@ app.MapPost("/api/organizations/with-admin", (
     if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
         return Results.Forbid();
 
+    if (string.IsNullOrWhiteSpace(req.CompanyName))
+        return Results.BadRequest(new { error = "Firma / organizasyon adı zorunludur." });
+
+    var cleanAdminEmail = req.AdminEmail?.Trim() ?? string.Empty;
+    if (!string.IsNullOrWhiteSpace(cleanAdminEmail))
+    {
+        if (auth.IsProtectedSuperAdminEmail(cleanAdminEmail))
+            return Results.BadRequest(new { error = "Süper Admin e-posta adresi bir organizasyon yöneticisi olarak kullanılamaz. Lütfen firma için farklı bir e-posta adresi girin." });
+        if (auth.EmailExists(cleanAdminEmail))
+            return Results.Conflict(new { error = "Bu e-posta adresi sistemde zaten kayıtlı. Lütfen firma yöneticisi için farklı bir e-posta girin." });
+    }
+
     var org = tenants.CreateOrganization(new OrganizationDto
     {
         Name = req.CompanyName.Trim(),
@@ -440,15 +456,19 @@ app.MapPost("/api/organizations/with-admin", (
         MaxDevices = req.MaxDevices > 0 ? req.MaxDevices : 25
     });
 
-    var companyAdmin = auth.RegisterUser(new AuthUserDto
+    AuthUserDto? companyAdmin = null;
+    if (!string.IsNullOrWhiteSpace(cleanAdminEmail) && !string.IsNullOrWhiteSpace(req.AdminPassword))
     {
-        Email = req.AdminEmail.Trim(),
-        FullName = string.IsNullOrWhiteSpace(req.AdminFullName) ? $"{org.Name} Yöneticisi" : req.AdminFullName.Trim(),
-        Role = "CompanyAdmin",
-        OrgId = org.Id,
-        OrgName = org.Name,
-        CustomerToken = org.CustomerToken
-    }, req.AdminPassword);
+        companyAdmin = auth.RegisterUser(new AuthUserDto
+        {
+            Email = cleanAdminEmail,
+            FullName = string.IsNullOrWhiteSpace(req.AdminFullName) ? $"{org.Name} Yöneticisi" : req.AdminFullName.Trim(),
+            Role = "CompanyAdmin",
+            OrgId = org.Id,
+            OrgName = org.Name,
+            CustomerToken = org.CustomerToken
+        }, req.AdminPassword);
+    }
 
     return Results.Created($"/api/organizations/{org.Id}", new { organization = org, adminUser = companyAdmin });
 });
@@ -1870,6 +1890,11 @@ app.MapPost("/api/resellers", (CreateCompanyWithAdminDto req, HttpContext ctx, A
     var (user, _) = ResolveScope(ctx, auth);
     if (user is null) return Results.Unauthorized();
     if (!string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase)) return Results.Forbid();
+
+    if (auth.IsProtectedSuperAdminEmail(req.AdminEmail))
+        return Results.BadRequest(new { error = "Süper Admin e-posta adresi bayi yöneticisi olarak kullanılamaz." });
+    if (auth.EmailExists(req.AdminEmail))
+        return Results.Conflict(new { error = "Bu e-posta adresi sistemde zaten kayıtlı. Lütfen farklı bir e-posta girin." });
 
     var resellerOrg = tenants.CreateOrganization(new OrganizationDto
     {

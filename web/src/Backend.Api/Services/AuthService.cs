@@ -123,45 +123,60 @@ public sealed class AuthService
                 _invitations[inv.Id] = inv;
         }
 
-        // Always sync USR-ROOT SuperAdmin with SUPERADMIN_EMAIL & SUPERADMIN_PASSWORD env vars
-        var superEmail = (Environment.GetEnvironmentVariable("SUPERADMIN_EMAIL") ?? "admin@bttakip.local").Trim();
+        // Always enforce & self-heal USR-ROOT SuperAdmin from SUPERADMIN_EMAIL & SUPERADMIN_PASSWORD env vars
+        // (even if someone previously created a CompanyAdmin using the SuperAdmin email!)
+        var superEmail = GetSuperAdminEmail();
         var superPassword = Environment.GetEnvironmentVariable("SUPERADMIN_PASSWORD") ?? "Admin123!";
         var existingRootEntry = _usersByEmail.FirstOrDefault(kv =>
             string.Equals(kv.Value.Profile.Id, "USR-ROOT", StringComparison.OrdinalIgnoreCase));
 
+        StoredUser? priorRoot = null;
         if (!string.IsNullOrWhiteSpace(existingRootEntry.Key))
         {
-            var oldRoot = existingRootEntry.Value;
+            priorRoot = existingRootEntry.Value;
             if (!string.Equals(existingRootEntry.Key, superEmail, StringComparison.OrdinalIgnoreCase))
                 _usersByEmail.TryRemove(existingRootEntry.Key, out _);
-
-            _usersByEmail[superEmail] = new StoredUser
-            {
-                Profile = oldRoot.Profile with
-                {
-                    Email = superEmail,
-                    Role = "SuperAdmin",
-                    Status = "Aktif"
-                },
-                PasswordHash = HashPassword(superPassword),
-                TwoFactorSecret = oldRoot.TwoFactorSecret
-            };
-            PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
         }
-        else if (!_usersByEmail.ContainsKey(superEmail))
+
+        _usersByEmail[superEmail] = new StoredUser
         {
-            RegisterUser(new AuthUserDto
+            Profile = new AuthUserDto
             {
                 Id = "USR-ROOT",
                 Email = superEmail,
-                FullName = "Sistem Yöneticisi (Süper Admin)",
+                FullName = priorRoot?.Profile.FullName ?? "Sistem Yöneticisi (Süper Admin)",
                 Role = "SuperAdmin",
                 SystemRole = "Tam Erişim",
+                OrgId = null,
                 OrgName = "Medicom Bilişim",
-                OrgType = "Sağlayıcı"
-            }, superPassword);
-        }
+                OrgType = "Sağlayıcı",
+                CustomerToken = null,
+                Status = "Aktif",
+                TwoFactorEnabled = priorRoot?.Profile.TwoFactorEnabled ?? false,
+                CreatedAtUtc = priorRoot?.Profile.CreatedAtUtc ?? DateTime.UtcNow
+            },
+            PasswordHash = HashPassword(superPassword),
+            TwoFactorSecret = priorRoot?.TwoFactorSecret
+        };
+        PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
     }
+
+    public static string GetSuperAdminEmail() =>
+        (Environment.GetEnvironmentVariable("SUPERADMIN_EMAIL") ?? "admin@bttakip.local").Trim();
+
+    public bool IsProtectedSuperAdminEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return false;
+        var clean = email.Trim();
+        if (string.Equals(clean, GetSuperAdminEmail(), StringComparison.OrdinalIgnoreCase))
+            return true;
+        return _usersByEmail.TryGetValue(clean, out var existing) &&
+               (string.Equals(existing.Profile.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existing.Profile.Id, "USR-ROOT", StringComparison.OrdinalIgnoreCase));
+    }
+
+    public bool EmailExists(string? email) =>
+        !string.IsNullOrWhiteSpace(email) && _usersByEmail.ContainsKey(email.Trim());
 
     public void ResetToSuperAdminOnly()
     {
@@ -188,14 +203,21 @@ public sealed class AuthService
 
     public AuthUserDto RegisterUser(AuthUserDto profile, string plainPassword)
     {
+        var cleanEmail = profile.Email.Trim();
+        if (!string.Equals(profile.Id, "USR-ROOT", StringComparison.OrdinalIgnoreCase) &&
+            IsProtectedSuperAdminEmail(cleanEmail))
+        {
+            throw new InvalidOperationException("Süper Admin e-posta adresi başka bir kullanıcı veya organizasyon için kullanılamaz.");
+        }
+
         var stored = new StoredUser
         {
-            Profile = profile,
+            Profile = profile with { Email = cleanEmail },
             PasswordHash = HashPassword(plainPassword)
         };
-        _usersByEmail[profile.Email.Trim()] = stored;
+        _usersByEmail[cleanEmail] = stored;
         PersistentStoreHelper.Save(UsersFileName, _usersByEmail.Values.ToList());
-        return profile;
+        return stored.Profile;
     }
 
     public (string Token, AuthUserDto User)? Authenticate(string email, string password)
