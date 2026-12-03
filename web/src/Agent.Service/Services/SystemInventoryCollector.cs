@@ -562,60 +562,188 @@ public sealed class SystemInventoryCollector
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return (Environment.UserName, string.Empty, string.Empty, string.Empty);
 
-            const string psDetect =
-                "$ErrorActionPreference='SilentlyContinue';" +
-                "$rawUser = (Get-CimInstance Win32_ComputerSystem).UserName;" +
-                "if (-not $rawUser) { $rawUser = (Get-Process explorer -IncludeUserName | Select-Object -First 1).UserName };" +
-                "$shortUser = if ($rawUser -and $rawUser.Contains('\\')) { $rawUser.Split('\\')[-1] } else { $rawUser };" +
-                "$fullName = ''; $sid = '';" +
-                "if ($shortUser) {" +
-                "  $ua = Get-CimInstance Win32_UserAccount -Filter \"Name='$shortUser'\" | Select-Object -First 1;" +
-                "  if ($ua) { if ($ua.FullName) { $fullName = $ua.FullName.Trim() }; $sid = $ua.SID }" +
-                "  if (-not $sid) { try { $sid = (New-Object System.Security.Principal.NTAccount($rawUser)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch {} }" +
-                "};" +
-                "if (-not $sid) {" +
-                "  $sid = Get-ChildItem 'Registry::HKEY_USERS' | Where-Object { $_.PSChildName -match '^S-1-5-21-[0-9-]+$' -and -not $_.PSChildName.EndsWith('_Classes') } | Select-Object -First 1 -ExpandProperty PSChildName;" +
-                "};" +
-                "$email = ''; $accType = ''; $msAcct = '';" +
-                "function Read-RegStr($v) { if ($null -eq $v) { return '' }; if ($v -is [byte[]]) { return ([System.Text.Encoding]::Unicode.GetString($v) -replace \"`0\",'').Trim() }; return ([string]$v).Trim() };" +
-                "if ($sid) {" +
-                "  $h = 'Registry::HKEY_USERS\\' + $sid;" +
-                "  foreach ($ver in @('16.0','15.0')) {" +
-                "    $profRoot = $h + '\\Software\\Microsoft\\Office\\' + $ver + '\\Outlook\\Profiles';" +
-                "    if (Test-Path $profRoot) {" +
-                "      $acctKeys = Get-ChildItem $profRoot -Recurse | Where-Object { $_.Name -like '*9375CFF0413111d3B88A00104B2A6676*' };" +
-                "      foreach ($ak in $acctKeys) {" +
-                "        $p = Get-ItemProperty $ak.PSPath;" +
-                "        $em = Read-RegStr $p.Email; if (-not $em) { $em = Read-RegStr $p.'Account Name' };" +
-                "        if ($em -match '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') {" +
-                "          if (-not $email) { $email = $em };" +
-                "          if (-not $accType) {" +
-                "            if ($p.'POP3 Server') { $accType = 'POP3' }" +
-                "            elseif ($p.'IMAP Server') { $accType = 'IMAP' }" +
-                "            elseif ((Read-RegStr $p.'Service Name') -match 'MSEMS|EXCH' -or $p.'Mini UID' -or $p.'MAPI Provider') { $accType = 'Exchange / M365' }" +
-                "          }" +
-                "        }" +
-                "      }" +
-                "    }" +
-                "    $idRoot = $h + '\\Software\\Microsoft\\Office\\' + $ver + '\\Common\\Identity\\Identities';" +
-                "    if (Test-Path $idRoot) {" +
-                "      foreach ($ik in (Get-ChildItem $idRoot)) {" +
-                "        $ip = Get-ItemProperty $ik.PSPath;" +
-                "        $me = Read-RegStr $ip.EmailAddress;" +
-                "        if (-not $msAcct -and $me -match '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') { $msAcct = $me };" +
-                "        if (-not $fullName) { $fn = Read-RegStr $ip.FriendlyName; if ($fn) { $fullName = $fn } }" +
-                "      }" +
-                "    }" +
-                "  };" +
-                "  if (-not $msAcct) {" +
-                "    $crl = $h + '\\Software\\Microsoft\\IdentityCRL\\UserExtendedProperties';" +
-                "    if (Test-Path $crl) { $msAcct = (Get-ChildItem $crl | Select-Object -First 1 -ExpandProperty PSChildName) }" +
-                "  }" +
-                "};" +
-                "if (-not $fullName -and $shortUser) { $fullName = $shortUser };" +
-                "Write-Output ($fullName + '|' + $email + '|' + $accType + '|' + $msAcct)";
+            const string psDetect = @"
+$ErrorActionPreference = 'SilentlyContinue'
+$rawUser = (Get-CimInstance Win32_ComputerSystem).UserName
+if (-not $rawUser) { $rawUser = (Get-Process explorer -IncludeUserName | Select-Object -First 1).UserName }
+$shortUser = if ($rawUser -and $rawUser.Contains('\')) { $rawUser.Split('\')[-1] } else { $rawUser }
+$fullName = ''
+$primarySid = ''
+if ($shortUser) {
+  $ua = Get-CimInstance Win32_UserAccount -Filter ""Name='$shortUser'"" | Select-Object -First 1
+  if ($ua) {
+    if ($ua.FullName) { $fullName = $ua.FullName.Trim() }
+    $primarySid = $ua.SID
+  }
+  if (-not $primarySid -and $rawUser) {
+    try { $primarySid = (New-Object System.Security.Principal.NTAccount($rawUser)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch {}
+  }
+}
 
-            var raw = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psDetect}\"").Trim();
+$sids = New-Object System.Collections.Generic.List[string]
+if ($primarySid -and (Test-Path ('Registry::HKEY_USERS\' + $primarySid))) { $sids.Add($primarySid) }
+foreach ($k in (Get-ChildItem 'Registry::HKEY_USERS')) {
+  $n = $k.PSChildName
+  if ($n -match '^S-1-5-21-[0-9-]+$' -and -not $n.EndsWith('_Classes') -and -not $sids.Contains($n)) {
+    $sids.Add($n)
+  }
+}
+
+$email = ''
+$accType = ''
+$msAcct = ''
+$emailRx = '[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}'
+
+function Read-RegStr($v) {
+  if ($null -eq $v) { return '' }
+  if ($v -is [byte[]]) {
+    if ($v.Length -ge 2 -and $v[1] -eq 0) {
+      return ([System.Text.Encoding]::Unicode.GetString($v) -replace ""`0"", '').Trim()
+    }
+    return ([System.Text.Encoding]::UTF8.GetString($v) -replace ""`0"", '').Trim()
+  }
+  return ([string]$v).Trim()
+}
+
+foreach ($sid in $sids) {
+  $h = 'Registry::HKEY_USERS\' + $sid
+
+  # 1) Classic Outlook Profiles (Office 16.0 / 15.0 / 14.0 + Windows Messaging Subsystem)
+  $profRoots = @(
+    ($h + '\Software\Microsoft\Office\16.0\Outlook\Profiles'),
+    ($h + '\Software\Microsoft\Office\15.0\Outlook\Profiles'),
+    ($h + '\Software\Microsoft\Office\14.0\Outlook\Profiles'),
+    ($h + '\Software\Microsoft\Windows NT\CurrentVersion\Windows Messaging Subsystem\Profiles')
+  )
+  foreach ($profRoot in $profRoots) {
+    if (-not (Test-Path $profRoot)) { continue }
+    $acctKeys = Get-ChildItem $profRoot -Recurse | Where-Object { $_.Name -like '*9375CFF0413111d3B88A00104B2A6676*' }
+    foreach ($ak in $acctKeys) {
+      $p = Get-ItemProperty $ak.PSPath
+      $cands = @(
+        (Read-RegStr $p.Email),
+        (Read-RegStr $p.'Account Name'),
+        (Read-RegStr $p.'IMAP User'),
+        (Read-RegStr $p.'POP3 User'),
+        (Read-RegStr $p.'Display Name')
+      )
+      $foundEm = ''
+      foreach ($c in $cands) {
+        if ($c -match ('^' + $emailRx + '$')) { $foundEm = $c; break }
+      }
+      if (-not $foundEm) {
+        foreach ($c in $cands) {
+          if ($c -match $emailRx) { $foundEm = $Matches[0]; break }
+        }
+      }
+      if ($foundEm) {
+        $detectedType = ''
+        if ($p.'POP3 Server') { $detectedType = 'POP3' }
+        elseif ($p.'IMAP Server') { $detectedType = 'IMAP' }
+        elseif ((Read-RegStr $p.'Service Name') -match 'MSEMS|EXCH' -or $p.'Mini UID' -or $p.'MAPI Provider' -or $p.'Identity Eid') { $detectedType = 'Exchange / M365' }
+
+        if (-not $email) {
+          $email = $foundEm
+          if ($detectedType) { $accType = $detectedType }
+        } elseif (-not $accType -and $detectedType) {
+          $accType = $detectedType
+        }
+      }
+    }
+  }
+
+  # 2) Microsoft / Office Identity & OneAuth Accounts
+  foreach ($ver in @('16.0', '15.0')) {
+    $idRoot = $h + '\Software\Microsoft\Office\' + $ver + '\Common\Identity\Identities'
+    if (Test-Path $idRoot) {
+      foreach ($ik in (Get-ChildItem $idRoot)) {
+        $ip = Get-ItemProperty $ik.PSPath
+        $me = Read-RegStr $ip.EmailAddress
+        if (-not $msAcct -and $me -match ('^' + $emailRx + '$')) { $msAcct = $me }
+        if (-not $fullName) { $fn = Read-RegStr $ip.FriendlyName; if ($fn) { $fullName = $fn } }
+      }
+    }
+  }
+  if (-not $msAcct) {
+    $oneAuth = $h + '\Software\Microsoft\OneAuth\Accounts'
+    if (Test-Path $oneAuth) {
+      foreach ($ok in (Get-ChildItem $oneAuth)) {
+        $op = Get-ItemProperty $ok.PSPath
+        foreach ($prop in @('UserEmail', 'Email', 'AccountEmail', 'Username', 'UPN')) {
+          $v = Read-RegStr $op.$prop
+          if ($v -match ('^' + $emailRx + '$')) { $msAcct = $v; break }
+        }
+        if ($msAcct) { break }
+      }
+    }
+  }
+  if (-not $msAcct) {
+    $crl = $h + '\Software\Microsoft\IdentityCRL\UserExtendedProperties'
+    if (Test-Path $crl) {
+      $firstCrl = Get-ChildItem $crl | Select-Object -First 1 -ExpandProperty PSChildName
+      if ($firstCrl -match ('^' + $emailRx + '$')) { $msAcct = $firstCrl }
+    }
+  }
+  if (-not $msAcct) {
+    $idStore = 'HKLM:\SOFTWARE\Microsoft\IdentityStore\Cache\' + $sid + '\IdentityCache\' + $sid
+    if (Test-Path $idStore) {
+      $isp = Get-ItemProperty $idStore
+      $un = Read-RegStr $isp.UserName
+      if ($un -match ('^' + $emailRx + '$')) { $msAcct = $un }
+      if (-not $fullName) { $dn = Read-RegStr $isp.DisplayName; if ($dn) { $fullName = $dn } }
+    }
+  }
+
+  # 3) Profile folder checks: Classic Outlook .ost fallback + New Outlook (Olk)
+  $profImg = (Get-ItemProperty ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $sid)).ProfileImagePath
+  if ($profImg -and (Test-Path $profImg)) {
+    if (-not $email) {
+      $ostDir = Join-Path $profImg 'AppData\Local\Microsoft\Outlook'
+      if (Test-Path $ostDir) {
+        $ost = Get-ChildItem $ostDir -Filter '*.ost' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($ost -and $ost.BaseName -match $emailRx) {
+          $email = $Matches[0]
+          if (-not $accType) {
+            $accType = if ($ost.BaseName -match 'IMAP') { 'IMAP' } else { 'Exchange / M365' }
+          }
+        }
+      }
+    }
+
+    # New Outlook for Windows (olk.exe / Microsoft Store)
+    if (-not $email) {
+      $olkDir = Join-Path $profImg 'AppData\Local\Microsoft\Olk'
+      if (Test-Path $olkDir) {
+        $olkFiles = Get-ChildItem $olkDir -File -Filter '*.json' | Select-Object -First 8
+        foreach ($of in $olkFiles) {
+          $txt = Get-Content $of.FullName -Raw
+          if ($txt -match $emailRx) {
+            $cand = $Matches[0]
+            if ($cand -notmatch 'microsoft\.com$|outlook\.com\.invalid$|example\.com$') {
+              $email = $cand
+              if (-not $accType) {
+                $accType = if ($txt -match 'imap') { 'IMAP' } elseif ($txt -match 'pop3') { 'POP3' } else { 'Exchange / M365' }
+              }
+              break
+            }
+          }
+        }
+        if (-not $email -and $msAcct) {
+          $email = $msAcct
+          if (-not $accType) { $accType = 'Exchange / M365' }
+        }
+      }
+    }
+  }
+
+  if ($email -and $msAcct) { break }
+}
+
+if (-not $fullName -and $shortUser) { $fullName = $shortUser }
+Write-Output ($fullName + '|' + $email + '|' + $accType + '|' + $msAcct)
+";
+
+            var raw = RunPowerShellScript(psDetect, 12000).Trim();
             var lastLine = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? string.Empty;
             var parts = lastLine.Split('|');
             var fn = parts.Length > 0 ? parts[0].Trim() : string.Empty;
@@ -663,7 +791,7 @@ public sealed class SystemInventoryCollector
                 "$st = switch ([int]$best.LicenseStatus) { 1 {'Lisansli'} 2 {'Deneme (OOB Grace)'} 3 {'Deneme (OOT Grace)'} 4 {'Gecersiz/Grace'} 5 {'Bildirim (Lisanssiz)'} 6 {'Uzatilmis Deneme'} default {'Lisanssiz'} };" +
                 "Write-Output ($st + ' | Key: ...-' + $best.PartialProductKey)";
 
-            var raw = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psWin}\"").Trim();
+            var raw = RunPowerShellScript(psWin).Trim();
             return string.IsNullOrWhiteSpace(raw) ? "Tespit Edilemedi" : raw;
         }
         catch
@@ -686,7 +814,7 @@ public sealed class SystemInventoryCollector
                 "$nm = ($best.Name -replace '^Office\\s+\\d+,\\s*', '').Trim();" +
                 "Write-Output ($nm + ' | ' + $st + ' | Key: ...-' + $best.PartialProductKey)";
 
-            var raw = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psOffice}\"").Trim();
+            var raw = RunPowerShellScript(psOffice).Trim();
             return string.IsNullOrWhiteSpace(raw) ? "-" : raw;
         }
         catch
@@ -1106,6 +1234,34 @@ public sealed class SystemInventoryCollector
             process.Start();
             var output = process.StandardOutput.ReadToEnd();
             process.WaitForExit(8000);
+            return output;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string RunPowerShellScript(string script, int timeoutMs = 8000)
+    {
+        try
+        {
+            var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = "powershell",
+                    Arguments = $"-NoProfile -NonInteractive -EncodedCommand {encoded}",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+            process.Start();
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(timeoutMs);
             return output;
         }
         catch
