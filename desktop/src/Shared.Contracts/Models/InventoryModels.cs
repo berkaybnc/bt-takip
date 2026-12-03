@@ -37,6 +37,7 @@ public sealed record InstalledSoftwareDto
     public string Name { get; init; } = string.Empty;
     public string Version { get; init; } = string.Empty;
     public string Publisher { get; init; } = string.Empty;
+    public string LicenseInfo { get; init; } = string.Empty;
 }
 
 public sealed record HardwareInventoryDto

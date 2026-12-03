@@ -395,6 +395,7 @@ public sealed class SystemInventoryCollector
                     "Sort-Object DisplayName -Unique | Select-Object -First 300 | " +
                     "ForEach-Object { Write-Output ($_.DisplayName.Trim() + '|' + ([string]$_.DisplayVersion).Trim() + '|' + ([string]$_.Publisher).Trim()) }";
 
+                var detectedAppLicenses = CollectReadableWindowsAppLicenses();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var regOut = RunPowerShellScript(psApps, 12000);
                 foreach (var line in regOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -406,7 +407,8 @@ public sealed class SystemInventoryCollector
                     {
                         Name = name,
                         Version = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1].Trim() : "-",
-                        Publisher = parts.Length > 2 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2].Trim() : "-"
+                        Publisher = parts.Length > 2 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2].Trim() : "-",
+                        LicenseInfo = MatchDetectedAppLicense(name, detectedAppLicenses)
                     });
                 }
 
@@ -424,7 +426,8 @@ public sealed class SystemInventoryCollector
                         {
                             Name = folderName,
                             Version = "Installed",
-                            Publisher = "Program Files"
+                            Publisher = "Program Files",
+                            LicenseInfo = MatchDetectedAppLicense(folderName, detectedAppLicenses)
                         });
                     }
                 }
@@ -450,6 +453,92 @@ public sealed class SystemInventoryCollector
         }
 
         return software;
+    }
+
+    private static Dictionary<string, string> CollectReadableWindowsAppLicenses()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return map;
+        try
+        {
+            const string psLic = @"
+$ErrorActionPreference = 'SilentlyContinue'
+# 1) SolidWorks Serial Number or SNL Server
+$swSerial = ''
+$swReg = Get-ItemProperty 'HKLM:\SOFTWARE\SolidWorks\Licenses\Serial Numbers'
+if ($swReg) {
+    foreach ($p in $swReg.PSObject.Properties) {
+        if ($p.Name -notmatch '^PS' -and $p.Value -and ([string]$p.Value).Trim().Length -ge 8) {
+            $swSerial = ([string]$p.Value).Trim(); break
+        }
+    }
+}
+$swSrv = [Environment]::GetEnvironmentVariable('SW_D_LICENSE_FILE', 'Machine')
+if (-not $swSrv) { $swSrv = [Environment]::GetEnvironmentVariable('SNL_LICENSE_FILE', 'Machine') }
+if ($swSerial) { Write-Output ('solidworks|Lisans: ' + $swSerial) }
+elseif ($swSrv) { Write-Output ('solidworks|Lisans Sunucusu: ' + $swSrv.Trim()) }
+
+# 2) Creo / PTC License Server
+$ptc = [Environment]::GetEnvironmentVariable('PTC_D_LICENSE_FILE', 'Machine')
+if (-not $ptc) { $ptc = [Environment]::GetEnvironmentVariable('PTCD_LICENSE_FILE', 'Machine') }
+if ($ptc) { Write-Output ('creo|Lisans Sunucusu: ' + $ptc.Trim()) }
+
+# 3) AutoCAD / NavisWorks / Autodesk License Server
+$adsk = [Environment]::GetEnvironmentVariable('ADSKFLEX_LICENSE_FILE', 'Machine')
+if ($adsk) {
+    Write-Output ('autocad|Lisans Sunucusu: ' + $adsk.Trim())
+    Write-Output ('navisworks|Lisans Sunucusu: ' + $adsk.Trim())
+}
+
+# 4) GStarCAD License Server / Key (Registry)
+$gcFound = ''
+foreach ($gPath in @('HKLM:\SOFTWARE\Gstarsoft', 'HKLM:\SOFTWARE\WOW6432Node\Gstarsoft')) {
+    if (Test-Path $gPath) {
+        $gKeys = Get-ChildItem $gPath -Recurse | Select-Object -First 60
+        foreach ($gk in $gKeys) {
+            $gp = Get-ItemProperty $gk.PSPath
+            foreach ($propName in @('LicenseServer', 'ServerName', 'SerialNumber', 'LicenseKey', 'SN')) {
+                $val = [string]$gp.$propName
+                if ($val -and $val.Trim().Length -ge 4) { $gcFound = $val.Trim(); break }
+            }
+            if ($gcFound) { break }
+        }
+    }
+    if ($gcFound) { break }
+}
+if ($gcFound) { Write-Output ('gstarcad|Lisans: ' + $gcFound) }
+
+# 5) WinRAR License File (rarreg.key)
+foreach ($wrPath in @('C:\Program Files\WinRAR\rarreg.key', 'C:\Program Files (x86)\WinRAR\rarreg.key')) {
+    if (Test-Path $wrPath) { Write-Output 'winrar|Lisanslı (rarreg.key)'; break }
+}
+";
+            var raw = RunPowerShellScript(psLic, 8000);
+            foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var idx = line.IndexOf('|');
+                if (idx <= 0) continue;
+                var key = line[..idx].Trim();
+                var val = line[(idx + 1)..].Trim();
+                if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(val))
+                    map[key] = val;
+            }
+        }
+        catch { }
+        return map;
+    }
+
+    private static string MatchDetectedAppLicense(string softwareName, Dictionary<string, string> detected)
+    {
+        if (detected.Count == 0 || string.IsNullOrWhiteSpace(softwareName)) return string.Empty;
+        var lower = softwareName.ToLowerInvariant();
+        if (lower.Contains("solidworks") && detected.TryGetValue("solidworks", out var sw)) return sw;
+        if ((lower.Contains("creo") || lower.Contains("ptc ")) && detected.TryGetValue("creo", out var cr)) return cr;
+        if (lower.Contains("autocad") && detected.TryGetValue("autocad", out var ac)) return ac;
+        if (lower.Contains("navisworks") && detected.TryGetValue("navisworks", out var nw)) return nw;
+        if (lower.Contains("gstarcad") && detected.TryGetValue("gstarcad", out var gc)) return gc;
+        if (lower.Contains("winrar") && detected.TryGetValue("winrar", out var wr)) return wr;
+        return string.Empty;
     }
 
     private static string GetPrimaryMacAddress()

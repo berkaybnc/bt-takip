@@ -446,8 +446,8 @@ export function AssetsModuleView({
             appValues[app.col] = baseVal === "Yok"
               ? `Lisanslı (Key: ${assignedLic.licenseKey})`
               : `${baseVal} | Key: ${assignedLic.licenseKey}`;
-          } else if (baseVal !== "Yok" && app.col !== "Office") {
-            appValues[app.col] = `${baseVal} | Lisans Kaydı Yok`;
+          } else if (hit?.licenseInfo && baseVal !== "Yok" && app.col !== "Office") {
+            appValues[app.col] = `${baseVal} | ${hit.licenseInfo}`;
           } else {
             appValues[app.col] = baseVal;
           }

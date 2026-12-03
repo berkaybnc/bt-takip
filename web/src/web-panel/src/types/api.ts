@@ -33,6 +33,7 @@ export interface InstalledSoftware {
   name: string;
   version: string;
   publisher: string;
+  licenseInfo?: string;
 }
 
 export interface HardwareInventory {
