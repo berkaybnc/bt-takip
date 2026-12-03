@@ -78,12 +78,18 @@ export function AgentInstallerView({
   const downloadUrl = `${apiBase || origin}/api/downloads/${platformId}${tokenQs}`;
   const publicDownloadUrl = `${origin}/api/downloads/${platformId}${tokenQs}`;
 
-  const psScript = `$url = "${publicDownloadUrl}"
+  const winAgentDownloadUrl = `${origin}/api/downloads/win-x64-agent${tokenQs}`;
+
+  const psScript = `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$url = "${winAgentDownloadUrl}"
 $zip = "$env:TEMP\\bt-takip-agent.zip"
 $dir = "$env:TEMP\\bt-takip-agent"
-Invoke-WebRequest -Uri $url -OutFile $zip
+Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+if (Test-Path $dir) { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
 Expand-Archive -Path $zip -DestinationPath $dir -Force
-Start-Process -FilePath "$dir\\KURULUM-SERVIS.bat" -Verb RunAs -Wait`;
+Get-ChildItem $dir | Unblock-File -ErrorAction SilentlyContinue
+Start-Process -FilePath "$dir\\Agent.Service.exe" -ArgumentList "--install","--silent" -Verb RunAs -Wait
+Get-Service BTTakipAgent -ErrorAction SilentlyContinue`;
 
   const bashScript =
     osTab === "macos"

@@ -4,15 +4,19 @@ using System.Security.Principal;
 using Agent.Service;
 using Agent.Service.Services;
 
+var isSilent = args.Any(a => a.Equals("--silent", StringComparison.OrdinalIgnoreCase) || a.Equals("-s", StringComparison.OrdinalIgnoreCase));
+
 if (args.Any(a => a.Equals("--install", StringComparison.OrdinalIgnoreCase)))
 {
-    RunWindowsServiceInstaller(install: true);
+    var exitCode = RunWindowsServiceInstaller(install: true, silent: isSilent);
+    Environment.ExitCode = exitCode;
     return;
 }
 
 if (args.Any(a => a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)))
 {
-    RunWindowsServiceInstaller(install: false);
+    var exitCode = RunWindowsServiceInstaller(install: false, silent: isSilent);
+    Environment.ExitCode = exitCode;
     return;
 }
 
@@ -28,13 +32,40 @@ builder.Services.AddHostedService<Worker>();
 var host = builder.Build();
 host.Run();
 
-static void RunWindowsServiceInstaller(bool install)
+static int RunWindowsServiceInstaller(bool install, bool silent)
 {
     if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
     {
         Console.WriteLine("Bu komut yalnizca Windows icin gecerlidir.");
-        return;
+        return 1;
     }
+
+    var installLogLines = new List<string>();
+    void LogStep(string msg)
+    {
+        Console.WriteLine(msg);
+        installLogLines.Add($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {msg}");
+    }
+    void FlushInstallLog(string dir)
+    {
+        try
+        {
+            var tempLog = Path.Combine(Path.GetTempPath(), "bttakip-install.log");
+            File.WriteAllLines(tempLog, installLogLines);
+            if (Directory.Exists(dir))
+                File.WriteAllLines(Path.Combine(dir, "install.log"), installLogLines);
+        }
+        catch { }
+    }
+    void PauseIfInteractive()
+    {
+        if (silent) return;
+        Console.WriteLine("Cikmak icin Enter tusuna basin...");
+        try { Console.ReadLine(); } catch { }
+    }
+
+    var srcExe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Agent.Service.exe");
+    var srcDir = Path.GetDirectoryName(srcExe) ?? AppContext.BaseDirectory;
 
     // Auto-elevate via native Windows ShellExecute (handles spaces, Turkish chars, parentheses cleanly)
     var identity = WindowsIdentity.GetCurrent();
@@ -43,28 +74,32 @@ static void RunWindowsServiceInstaller(bool install)
     {
         try
         {
-            var exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Agent.Service.exe");
-            Process.Start(new ProcessStartInfo
+            var argList = (install ? "--install" : "--uninstall") + (silent ? " --silent" : "");
+            var elevated = Process.Start(new ProcessStartInfo
             {
-                FileName = exePath,
-                Arguments = install ? "--install" : "--uninstall",
+                FileName = srcExe,
+                Arguments = argList,
+                WorkingDirectory = srcDir,
                 UseShellExecute = true,
                 Verb = "runas"
             });
+            if (silent && elevated is not null)
+            {
+                elevated.WaitForExit(120000);
+                return elevated.ExitCode;
+            }
+            return 0;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[HATA] Yonetici izni alinamadi: {ex.Message}");
-            Console.WriteLine("Devam etmek icin bir tusa basin...");
-            try { Console.ReadKey(); } catch { }
+            PauseIfInteractive();
+            return 1;
         }
-        return;
     }
 
     const string serviceName = "BTTakipAgent";
     const string installDir = @"C:\ProgramData\Medicom\BT-Takip-Agent";
-    var srcExe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Agent.Service.exe");
-    var srcDir = Path.GetDirectoryName(srcExe) ?? AppContext.BaseDirectory;
 
     if (!install)
     {
@@ -76,9 +111,8 @@ static void RunWindowsServiceInstaller(bool install)
         if (string.IsNullOrWhiteSpace(typedKey))
         {
             Console.WriteLine("[HATA] Kaldirma sifresi bos birakilamaz. Islem iptal edildi.");
-            Console.WriteLine("Cikmak icin Enter tusuna basin...");
-            Console.ReadLine();
-            return;
+            PauseIfInteractive();
+            return 1;
         }
 
         var (verifyUrl, orgToken) = ResolveUninstallConfig(installDir, srcDir);
@@ -88,9 +122,8 @@ static void RunWindowsServiceInstaller(bool install)
         {
             Console.WriteLine($"[RED] {verifyMsg}");
             Console.WriteLine("Ajan yalnizca SuperAdmin tarafindan kaldirilabilir.");
-            Console.WriteLine("Cikmak icin Enter tusuna basin...");
-            Console.ReadLine();
-            return;
+            PauseIfInteractive();
+            return 1;
         }
 
         Console.WriteLine("SuperAdmin dogrulamasi basarili. Ajan ve bekci gorevi kaldiriliyor...");
@@ -105,38 +138,78 @@ static void RunWindowsServiceInstaller(bool install)
         }
         catch { }
         Console.WriteLine("BT Takip Arka Plan Servisi basariyla kaldirildi.");
-        Console.WriteLine("Cikmak icin Enter tusuna basin...");
-        Console.ReadLine();
-        return;
+        PauseIfInteractive();
+        return 0;
     }
 
-    Console.WriteLine("================================================================");
-    Console.WriteLine("  BT Takip — Windows Arka Plan Servisi Kurulumu");
-    Console.WriteLine("================================================================");
+    LogStep("================================================================");
+    LogStep("  BT Takip — Windows Arka Plan Servisi Kurulumu");
+    LogStep("================================================================");
+    LogStep($"Kaynak: {srcExe}");
 
-    Console.WriteLine("[1/4] Eski servis durduruluyor (varsa)...");
+    LogStep("[1/4] Eski servis ve bekci gorevi durduruluyor (varsa)...");
+    RunTool("schtasks.exe", "/Delete /TN \"BTTakipAgentWatchdog\" /F");
     RunSc($"stop {serviceName}");
-    Thread.Sleep(2500);
-    RunSc($"delete {serviceName}");
-    Thread.Sleep(1000);
+    Thread.Sleep(2000);
 
-    Console.WriteLine($"[2/4] Dosyalar {installDir} klasorune kopyalaniyor...");
+    // Ensure no lingering installed Agent.Service.exe locks the destination binary
+    var dstExe = Path.Combine(installDir, "Agent.Service.exe");
+    var isSameBinary = string.Equals(Path.GetFullPath(srcExe), Path.GetFullPath(dstExe), StringComparison.OrdinalIgnoreCase);
+    if (!isSameBinary)
+    {
+        try
+        {
+            var myPid = Environment.ProcessId;
+            foreach (var p in Process.GetProcessesByName("Agent.Service"))
+            {
+                if (p.Id == myPid) continue;
+                try { p.Kill(entireProcessTree: true); p.WaitForExit(3000); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    var (_, delOut) = RunSc($"delete {serviceName}");
+    Thread.Sleep(1500);
+
+    LogStep($"[2/4] Dosyalar {installDir} klasorune kopyalaniyor...");
     try
     {
         Directory.CreateDirectory(installDir);
-        var dstExe = Path.Combine(installDir, "Agent.Service.exe");
-        if (!string.Equals(Path.GetFullPath(srcExe), Path.GetFullPath(dstExe), StringComparison.OrdinalIgnoreCase))
-            File.Copy(srcExe, dstExe, overwrite: true);
+        if (!isSameBinary)
+        {
+            // Retry copy up to 3 times in case Windows Defender is still scanning the file
+            Exception? lastCopyEx = null;
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                try
+                {
+                    File.Copy(srcExe, dstExe, overwrite: true);
+                    lastCopyEx = null;
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    lastCopyEx = ex;
+                    Thread.Sleep(1500);
+                }
+            }
+            if (lastCopyEx is not null) throw lastCopyEx;
+        }
 
         var srcCfg = Path.Combine(srcDir, "agent-config.json");
         if (File.Exists(srcCfg))
         {
             File.Copy(srcCfg, Path.Combine(installDir, "agent-config.json"), overwrite: true);
-            Console.WriteLine("    - agent-config.json kopyalandi.");
+            LogStep("    - agent-config.json kopyalandi.");
+        }
+        else if (File.Exists(Path.Combine(installDir, "agent-config.json")))
+        {
+            LogStep("    - Mevcut agent-config.json korundu.");
         }
         else
         {
-            Console.WriteLine("    - UYARI: agent-config.json bulunamadi! Lutfen ZIP'i klasore cikarip tekrar deneyin.");
+            LogStep("    - UYARI: agent-config.json bulunamadi! Lutfen ZIP'i klasore cikarip tekrar deneyin.");
         }
 
         var srcAppSettings = Path.Combine(srcDir, "appsettings.json");
@@ -145,43 +218,56 @@ static void RunWindowsServiceInstaller(bool install)
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"[HATA] Dosya kopyalama basarisiz: {ex.Message}");
-        Console.WriteLine("Cikmak icin Enter tusuna basin...");
-        Console.ReadLine();
-        return;
+        LogStep($"[HATA] Dosya kopyalama basarisiz: {ex.Message}");
+        FlushInstallLog(installDir);
+        PauseIfInteractive();
+        return 1;
     }
 
-    Console.WriteLine($"[3/4] Windows Servisi kaydediliyor ({serviceName})...");
-    var dstExePath = Path.Combine(installDir, "Agent.Service.exe");
-    var (createOk, createOut) = RunSc($"create {serviceName} binPath= \"\\\"{dstExePath}\\\"\" start= auto DisplayName= \"BT Takip Envanter Ajani\"");
+    LogStep($"[3/4] Windows Servisi kaydediliyor ({serviceName})...");
+    var (createOk, createOut) = RunSc($"create {serviceName} binPath= \"{dstExe}\" start= auto DisplayName= \"BT Takip Envanter Ajani\"");
     if (!createOk)
     {
-        Console.WriteLine($"[HATA] Servis olusturulamadi: {createOut}");
-        Console.WriteLine("Cikmak icin Enter tusuna basin...");
-        Console.ReadLine();
-        return;
+        // Service may still exist or be marked for deletion; wait briefly and try config fallback
+        LogStep($"    - sc create uyarisi ({createOut.Replace('\n', ' ')}), sc config ile guncelleniyor...");
+        Thread.Sleep(2000);
+        var (cfgOk, cfgOut) = RunSc($"config {serviceName} binPath= \"{dstExe}\" start= auto DisplayName= \"BT Takip Envanter Ajani\"");
+        if (!cfgOk)
+        {
+            var (retryOk, retryOut) = RunSc($"create {serviceName} binPath= \"{dstExe}\" start= auto DisplayName= \"BT Takip Envanter Ajani\"");
+            if (!retryOk)
+            {
+                LogStep($"[HATA] Servis olusturulamadi: {retryOut} / {cfgOut}");
+                FlushInstallLog(installDir);
+                PauseIfInteractive();
+                return 1;
+            }
+        }
     }
+
     RunSc($"description {serviceName} \"Medicom BT Takip arka plan envanter ve telemetri ajani.\"");
     // 3-second instant auto-restart if killed from Task Manager or crashed
     RunSc($"failure {serviceName} reset= 60 actions= restart/3000/restart/3000/restart/3000");
     RunSc($"failureflag {serviceName} 1");
 
-    // Lock folder ACLs so standard users cannot delete/modify agent binaries
-    RunTool("icacls.exe", $"\"{installDir}\" /inheritance:r /grant:r \"SYSTEM:(OI)(CI)F\" \"Administrators:(OI)(CI)F\" \"Users:(OI)(CI)RX\"");
+    // Lock folder ACLs using universal language-independent SIDs (works on Turkish, English, and all Windows locales!)
+    // S-1-5-18 = SYSTEM, S-1-5-32-544 = Administrators/Yoneticiler, S-1-5-32-545 = Users/Kullanicilar
+    var (aclOk, aclOut) = RunTool("icacls.exe", $"\"{installDir}\" /inheritance:r /grant:r \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\" \"*S-1-5-32-545:(OI)(CI)RX\"");
+    if (!aclOk)
+        LogStep($"    - ACL uyarisi (kritik degil): {aclOut.Replace('\n', ' ')}");
 
     // 5-minute SYSTEM Scheduled Task Watchdog: re-enables and restarts service if stopped or disabled (skips during active self-update)
-    RunTool("schtasks.exe", "/Delete /TN \"BTTakipAgentWatchdog\" /F");
     RunTool("schtasks.exe",
         $"/Create /TN \"BTTakipAgentWatchdog\" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR \"cmd.exe /c if not exist \\\"{installDir}\\updating.lock\\\" (sc config {serviceName} start= auto & sc start {serviceName})\"");
 
-    Console.WriteLine("[4/4] Servis baslatiliyor...");
+    LogStep("[4/4] Servis baslatiliyor...");
     var (startOk, startOut) = RunSc($"start {serviceName}");
-    if (!startOk)
+    if (!startOk && !startOut.Contains("1056", StringComparison.OrdinalIgnoreCase))
     {
-        Console.WriteLine($"[HATA] Servis baslatilamadi: {startOut}");
-        Console.WriteLine("Cikmak icin Enter tusuna basin...");
-        Console.ReadLine();
-        return;
+        LogStep($"[HATA] Servis baslatilamadi: {startOut}");
+        FlushInstallLog(installDir);
+        PauseIfInteractive();
+        return 1;
     }
 
     Thread.Sleep(4000);
@@ -189,7 +275,7 @@ static void RunWindowsServiceInstaller(bool install)
     foreach (var line in queryOut.Split('\n'))
     {
         if (line.Contains("STATE", StringComparison.OrdinalIgnoreCase))
-            Console.WriteLine($"    Durum: {line.Trim()}");
+            LogStep($"    Durum: {line.Trim()}");
     }
 
     var logPath = Path.Combine(installDir, "agent.log");
@@ -202,12 +288,12 @@ static void RunWindowsServiceInstaller(bool install)
         Console.WriteLine("-----------------------------------------");
     }
 
-    Console.WriteLine();
-    Console.WriteLine("================================================================");
-    Console.WriteLine("  KURULUM TAMAMLANDI! Ajan arka planda 7/24 calisiyor.");
-    Console.WriteLine("================================================================");
-    Console.WriteLine("Cikmak icin Enter tusuna basin...");
-    Console.ReadLine();
+    LogStep("================================================================");
+    LogStep("  KURULUM TAMAMLANDI! Ajan arka planda 7/24 calisiyor.");
+    LogStep("================================================================");
+    FlushInstallLog(installDir);
+    PauseIfInteractive();
+    return 0;
 }
 
 static (bool Ok, string Output) RunSc(string arguments) => RunTool("sc.exe", arguments);
