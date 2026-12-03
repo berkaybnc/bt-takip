@@ -53,6 +53,16 @@ public static class AgentCommandRunner
                 if (localPath.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase))
                     return await RunProcessAsync("installer", $"-pkg \"{localPath}\" -target /", ct);
 
+                if (fileName.StartsWith("setupdownloader", StringComparison.OrdinalIgnoreCase) ||
+                    command.Contains("bitdefender.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bdRes = await RunProcessAsync(localPath, "/bdparams /silent", ct);
+                    return (bdRes.Ok || bdRes.ExitCode == 3010, bdRes.ExitCode,
+                        string.IsNullOrWhiteSpace(bdRes.Output)
+                            ? (bdRes.Ok || bdRes.ExitCode == 3010 ? "Bitdefender GravityZone sessiz kurulumu tamamlandı." : $"Exit code: {bdRes.ExitCode}")
+                            : bdRes.Output);
+                }
+
                 return await RunProcessAsync(localPath, "/S /silent /quiet", ct);
             }
 
