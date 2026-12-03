@@ -783,15 +783,35 @@ Write-Output ($fullName + '|' + $email + '|' + $accType + '|' + $msAcct)
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "-";
         try
         {
-            // Microsoft Windows standard ApplicationID in SoftwareLicensingProduct
-            const string psWin =
-                "$prods = Get-CimInstance -ClassName SoftwareLicensingProduct -Filter \"ApplicationID='55c92734-d682-4d71-98e3-d6ec3f16059f' AND PartialProductKey IS NOT NULL\" -ErrorAction SilentlyContinue;" +
-                "if (-not $prods) { Write-Output 'Lisanssiz'; exit 0 };" +
-                "$best = $prods | Sort-Object @{Expression={$_.LicenseStatus -eq 1};Descending=$true} | Select-Object -First 1;" +
-                "$st = switch ([int]$best.LicenseStatus) { 1 {'Lisansli'} 2 {'Deneme (OOB Grace)'} 3 {'Deneme (OOT Grace)'} 4 {'Gecersiz/Grace'} 5 {'Bildirim (Lisanssiz)'} 6 {'Uzatilmis Deneme'} default {'Lisanssiz'} };" +
-                "Write-Output ($st + ' | Key: ...-' + $best.PartialProductKey)";
+            const string psWin = @"
+$prods = Get-CimInstance -ClassName SoftwareLicensingProduct -ErrorAction SilentlyContinue | Where-Object {
+    ($_.ApplicationID -eq '55c92734-d682-4d71-98e3-d6ec3f16059f' -or ($_.Name -like 'Windows*' -and $_.Name -notlike '*Office*')) -and
+    ($_.LicenseStatus -eq 1 -or ($_.PartialProductKey -and $_.PartialProductKey.Trim().Length -gt 0))
+}
+if ($prods) {
+    $best = $prods | Sort-Object @{Expression={$_.LicenseStatus -eq 1};Descending=$true}, @{Expression={[bool]$_.PartialProductKey};Descending=$true} | Select-Object -First 1
+    $st = switch ([int]$best.LicenseStatus) {
+        1 {'Lisanslı'}
+        2 {'Deneme (OOB Grace)'}
+        3 {'Deneme (OOT Grace)'}
+        4 {'Geçersiz/Grace'}
+        5 {'Bildirim (Lisanssız)'}
+        6 {'Uzatılmış Deneme'}
+        default {'Lisanssız'}
+    }
+    $pk = if ($best.PartialProductKey) { ' | Key: ...-' + $best.PartialProductKey.Trim() } else { '' }
+    Write-Output ($st + $pk)
+    exit 0
+}
+$xpr = (cscript //Nologo ""$env:SystemRoot\System32\slmgr.vbs"" /xpr 2>$null | Out-String)
+if ($xpr -match 'permanently activated|kalıcı olarak etkinleştirildi|will expire|sona erecek') {
+    Write-Output 'Lisanslı'
+} else {
+    Write-Output 'Lisanssız'
+}
+";
 
-            var raw = RunPowerShellScript(psWin).Trim();
+            var raw = RunPowerShellScript(psWin, 15000).Trim();
             return string.IsNullOrWhiteSpace(raw) ? "Tespit Edilemedi" : raw;
         }
         catch
