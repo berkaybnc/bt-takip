@@ -134,7 +134,12 @@ static int RunWindowsServiceInstaller(bool install, bool silent)
         try
         {
             if (Directory.Exists(installDir))
+            {
+                RunTool("takeown.exe", $"/F \"{installDir}\" /A /R /D E");
+                RunTool("takeown.exe", $"/F \"{installDir}\" /A /R /D Y");
+                RunTool("icacls.exe", $"\"{installDir}\" /reset /T /C /Q");
                 Directory.Delete(installDir, recursive: true);
+            }
         }
         catch { }
         Console.WriteLine("BT Takip Arka Plan Servisi basariyla kaldirildi.");
@@ -175,6 +180,19 @@ static int RunWindowsServiceInstaller(bool install, bool silent)
     LogStep($"[2/4] Dosyalar {installDir} klasorune kopyalaniyor...");
     try
     {
+        if (Directory.Exists(installDir))
+        {
+            // Self-heal broken ACLs left by older Turkish Windows installs where Administrators lost write access
+            RunTool("takeown.exe", $"/F \"{installDir}\" /A /R /D E");
+            RunTool("takeown.exe", $"/F \"{installDir}\" /A /R /D Y");
+            RunTool("icacls.exe", $"\"{installDir}\" /reset /T /C /Q");
+            RunTool("icacls.exe", $"\"{installDir}\" /grant \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\" /T /C /Q");
+            foreach (var existingFile in Directory.GetFiles(installDir))
+            {
+                try { File.SetAttributes(existingFile, FileAttributes.Normal); } catch { }
+            }
+        }
+
         Directory.CreateDirectory(installDir);
         if (!isSameBinary)
         {
