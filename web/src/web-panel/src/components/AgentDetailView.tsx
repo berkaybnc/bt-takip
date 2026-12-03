@@ -53,9 +53,51 @@ export function AgentDetailView({
   onReload?: () => void;
 }) {
   const [tab, setTab] = useState<AgentTab>("overview");
+  const [assignedLicenses, setAssignedLicenses] = useState<{ id: string; softwareName: string; licenseKey: string; vendor?: string; expiresAtUtc?: string; assignedDeviceIds?: string[] }[]>([]);
   const [speedTests, setSpeedTests] = useState<{ id: string; downloadMbps: number; uploadMbps: number; pingMs: number; source: string; testedAtUtc: string }[]>([]);
   const [speedTesting, setSpeedTesting] = useState<null | "agent" | "browser">(null);
   const [speedStatus, setSpeedStatus] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const qs = device.customerToken ? `?customerToken=${encodeURIComponent(device.customerToken)}` : "";
+    authFetch(`${apiBase}/api/licenses${qs}`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        if (!active || !Array.isArray(rows)) return;
+        setAssignedLicenses(
+          rows.filter((l: { assignedDeviceIds?: string[] }) =>
+            Array.isArray(l.assignedDeviceIds) && l.assignedDeviceIds.includes(device.deviceId)
+          )
+        );
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [apiBase, device.deviceId, device.customerToken]);
+
+  const officeLicenseDisplay = useMemo(() => {
+    const manualOffice = assignedLicenses.find((l) =>
+      /office|microsoft\s*365|m365|word|excel/i.test(l.softwareName || "")
+    );
+    const autoOffice =
+      device.latestInventory?.officeLicenseInfo && device.latestInventory.officeLicenseInfo !== "-"
+        ? device.latestInventory.officeLicenseInfo
+        : "";
+    if (manualOffice) {
+      const keyPart = manualOffice.licenseKey && manualOffice.licenseKey !== "-" ? ` | Key: ${manualOffice.licenseKey}` : "";
+      const manualText = `${manualOffice.softwareName}${keyPart} (Manuel)`;
+      return autoOffice ? `${manualText} • ${autoOffice}` : manualText;
+    }
+    return autoOffice || "-";
+  }, [assignedLicenses, device.latestInventory?.officeLicenseInfo]);
+
+  const otherAssignedLicensesDisplay = useMemo(() => {
+    const others = assignedLicenses.filter((l) => !/office|microsoft\s*365|m365|word|excel/i.test(l.softwareName || ""));
+    if (others.length === 0) return "";
+    return others
+      .map((l) => (l.licenseKey && l.licenseKey !== "-" ? `${l.softwareName} (${l.licenseKey})` : l.softwareName))
+      .join(", ");
+  }, [assignedLicenses]);
 
   const loadSpeedTests = async () => {
     const r = await authFetch(`${apiBase}/api/devices/${device.deviceId}/speedtest`);
@@ -445,7 +487,10 @@ export function AgentDetailView({
               />
               <DetailRow label="OS Ürün Anahtarı" value={inv?.osProductKey || "-"} mono />
               <DetailRow label="Windows Lisans Durumu" value={inv?.osLicenseStatus || "-"} mono />
-              <DetailRow label="Office Lisansı" value={inv?.officeLicenseInfo || "-"} mono />
+              <DetailRow label="Office Lisansı" value={officeLicenseDisplay} mono />
+              {otherAssignedLicensesDisplay && (
+                <DetailRow label="Atanan Diğer Lisanslar" value={otherAssignedLicensesDisplay} mono />
+              )}
               <DetailRow label="Üretici / Model" value={`${inv?.manufacturer || "-"} / ${inv?.model || "-"}`} />
               <DetailRow label="Donanım Seri Numarası" value={inv?.serialNumber || "-"} mono />
               <DetailRow label="Desk Remote ID" value={device.remoteId} mono />
@@ -658,7 +703,10 @@ export function AgentDetailView({
                 <DetailRow label="Mimari" value={inv?.architecture || "-"} />
                 <DetailRow label="OS Ürün Anahtarı" value={inv?.osProductKey || "-"} mono />
               <DetailRow label="Windows Lisans Durumu" value={inv?.osLicenseStatus || "-"} mono />
-              <DetailRow label="Office Lisansı" value={inv?.officeLicenseInfo || "-"} mono />
+              <DetailRow label="Office Lisansı" value={officeLicenseDisplay} mono />
+              {otherAssignedLicensesDisplay && (
+                <DetailRow label="Atanan Diğer Lisanslar" value={otherAssignedLicensesDisplay} mono />
+              )}
               </div>
             </div>
           </AccordionCard>
