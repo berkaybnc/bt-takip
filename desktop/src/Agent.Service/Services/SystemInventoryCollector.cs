@@ -762,8 +762,47 @@ Write-Output ($fullName + '|' + $email + '|' + $accType + '|' + $msAcct)
     {
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            var key = RunShellCommand("powershell",
-                "-NoProfile -Command \"$k = (Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey; if (-not $k) { $k = (Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform' -Name BackupProductKeyDefault -ErrorAction SilentlyContinue).BackupProductKeyDefault }; $k\"").Trim();
+            const string psKey = @"
+$k = (Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey
+if (-not $k) {
+    $k = (Get-WmiObject -Query 'SELECT OA3xOriginalProductKey FROM SoftwareLicensingService' -ErrorAction SilentlyContinue).OA3xOriginalProductKey
+}
+if (-not $k) {
+    $k = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' -Name BackupProductKeyDefault -ErrorAction SilentlyContinue).BackupProductKeyDefault
+}
+if (-not $k) {
+    try {
+        $id = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name DigitalProductId -ErrorAction SilentlyContinue).DigitalProductId
+        if ($id -and $id.Length -ge 67) {
+            $chars = 'BCDFGHJKMPQRTVWXY2346789'
+            $buf = [byte[]]$id[52..66]
+            $isWin8 = [int]($buf[14] / 6) -band 1
+            $buf[14] = ($buf[14] -band 0xF7) -bor (($isWin8 -band 2) * 4)
+            $keyOut = ''
+            $last = 0
+            for ($i = 24; $i -ge 0; $i--) {
+                $cur = 0
+                for ($j = 14; $j -ge 0; $j--) {
+                    $cur = $cur * 256
+                    $cur = $buf[$j] + $cur
+                    $buf[$j] = [math]::Floor($cur / 24)
+                    $cur = $cur % 24
+                }
+                $keyOut = $chars[$cur] + $keyOut
+                $last = $cur
+            }
+            if ($isWin8 -eq 1) {
+                $keyOut = $keyOut.Substring(1, $last) + 'N' + $keyOut.Substring($last + 1)
+            }
+            if ($keyOut.Length -eq 25 -and $keyOut -notmatch '^B+$') {
+                $k = ($keyOut.Substring(0,5), $keyOut.Substring(5,5), $keyOut.Substring(10,5), $keyOut.Substring(15,5), $keyOut.Substring(20,5)) -join '-'
+            }
+        }
+    } catch {}
+}
+if ($k) { Write-Output $k.Trim() }
+";
+            var key = RunPowerShellScript(psKey, 12000).Trim();
             return string.IsNullOrWhiteSpace(key) ? "Tespit Edilemedi" : key;
         }
 
