@@ -14,11 +14,24 @@ public static class RustDeskManager
     {
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            var cands = new[]
+            var cands = new List<string>
             {
                 @"C:\Program Files\RustDesk\rustdesk.exe",
                 @"C:\Program Files (x86)\RustDesk\rustdesk.exe"
             };
+            try
+            {
+                if (Directory.Exists(@"C:\Users"))
+                {
+                    foreach (var userDir in Directory.GetDirectories(@"C:\Users"))
+                    {
+                        var name = Path.GetFileName(userDir);
+                        if (name is "Public" or "Default" or "Default User" or "All Users") continue;
+                        cands.Add(Path.Combine(userDir, @"AppData\Local\Programs\RustDesk\rustdesk.exe"));
+                    }
+                }
+            }
+            catch { }
             return cands.FirstOrDefault(File.Exists);
         }
 
@@ -71,6 +84,20 @@ public static class RustDeskManager
                         if (digits.Length >= 6)
                             return FormatId(digits);
                     }
+                }
+
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                {
+                    // Official RustDesk Windows CLI quirk: rustdesk.exe is a GUI subsystem binary and ONLY outputs --get-id when piped (| more or PowerShell Out-String)
+                    var pipedOut = RunCommand("cmd.exe", $"/c \"\"{exe}\" --get-id | more\"", 8000).Trim();
+                    var pipedDigits = ExtractDigits(pipedOut);
+                    if (pipedDigits.Length >= 6)
+                        return FormatId(pipedDigits);
+
+                    var psOut = RunCommand("powershell", $"-NoProfile -NonInteractive -Command \"& '{exe.Replace("'", "''")}' --get-id | Out-String\"", 8000).Trim();
+                    var psDigits = ExtractDigits(psOut);
+                    if (psDigits.Length >= 6)
+                        return FormatId(psDigits);
                 }
 
                 var id = ExtractDigits(RunCommand(exe, "--get-id", 6000).Trim());
@@ -147,12 +174,12 @@ public static class RustDeskManager
                     return (false, string.Empty, desiredPassword, $"RustDesk kurulumu başarısız: {installMsg}");
 
                 justInstalled = true;
-                // Wait briefly for installer to finalize service & binary
-                for (var i = 0; i < 10; i++)
+                // rustdesk-setup.exe --silent-install spawns a background installer and exits immediately; wait up to 60s for binary
+                for (var i = 0; i < 30; i++)
                 {
                     exe = FindExecutable();
                     if (exe is not null) break;
-                    await Task.Delay(1500, ct);
+                    await Task.Delay(2000, ct);
                 }
 
                 if (exe is null)
@@ -165,6 +192,9 @@ public static class RustDeskManager
                 return (true, GetRealId() ?? string.Empty, null, "Gözetimsiz erişim kapatıldı (bağlantıda karşı taraf onayı istenecek).");
             }
 
+            // Ensure the RustDesk background service is installed and RUNNING first so ID & config initialize cleanly!
+            await EnsureServiceRunningAsync(exe, ct);
+
             if (!string.IsNullOrWhiteSpace(desiredPassword))
             {
                 RunRustDeskOption(exe, $"--password \"{desiredPassword.Trim()}\"");
@@ -172,12 +202,9 @@ public static class RustDeskManager
                 RunRustDeskOption(exe, "--option verification-method use-permanent-password");
             }
 
-            // Ensure the RustDesk background service is installed and RUNNING so the peer is ONLINE!
-            await EnsureServiceRunningAsync(exe, ct);
-
-            // Wait up to 8 seconds for RustDesk ID generation & relay registration
+            // Wait up to 20 seconds for RustDesk ID generation & relay registration
             string? realId = null;
-            for (var i = 0; i < 4; i++)
+            for (var i = 0; i < 10; i++)
             {
                 realId = GetRealId();
                 if (!string.IsNullOrWhiteSpace(realId)) break;
