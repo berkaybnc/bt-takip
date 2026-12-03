@@ -396,7 +396,7 @@ public sealed class SystemInventoryCollector
                     "ForEach-Object { Write-Output ($_.DisplayName.Trim() + '|' + ([string]$_.DisplayVersion).Trim() + '|' + ([string]$_.Publisher).Trim()) }";
 
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var regOut = RunShellCommand("powershell", $"-NoProfile -NonInteractive -Command \"{psApps}\"");
+                var regOut = RunPowerShellScript(psApps, 12000);
                 foreach (var line in regOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
                     var parts = line.Split('|');
@@ -1246,7 +1246,8 @@ Write-Output ($fullName + '|' + $email + '|' + $accType + '|' + $msAcct)
     {
         try
         {
-            var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+            var utf8Script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8;\n" + script;
+            var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(utf8Script));
             using var process = new Process
             {
                 StartInfo = new ProcessStartInfo
@@ -1255,6 +1256,8 @@ Write-Output ($fullName + '|' + $email + '|' + $accType + '|' + $msAcct)
                     Arguments = $"-NoProfile -NonInteractive -EncodedCommand {encoded}",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                    StandardErrorEncoding = System.Text.Encoding.UTF8,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 }
