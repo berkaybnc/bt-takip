@@ -182,7 +182,9 @@ static int RunWindowsServiceInstaller(bool install, bool silent)
     {
         if (Directory.Exists(installDir))
         {
-            // Self-heal broken ACLs left by older Turkish Windows installs where Administrators lost write access
+            // 3-step NTFS self-heal: (1) own folder, (2) grant Admin list/full on folder, (3) own & reset all children
+            RunTool("takeown.exe", $"/F \"{installDir}\" /A");
+            RunTool("icacls.exe", $"\"{installDir}\" /grant \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\" /C /Q");
             RunTool("takeown.exe", $"/F \"{installDir}\" /A /R /D E");
             RunTool("takeown.exe", $"/F \"{installDir}\" /A /R /D Y");
             RunTool("icacls.exe", $"\"{installDir}\" /reset /T /C /Q");
